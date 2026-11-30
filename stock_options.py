@@ -131,7 +131,7 @@ def _refresh_candidates_from_marketfeed(client, candidates, now=None,
                 "Quote Source": "Dhan NSE_FNO /marketfeed/quote",
                 "Score": round(
                     30 + min(volume / 100000, 20) + min(oi / 1000000, 20)
-                    + max(0, 20 - abs(abs(float(row.get("Delta", 0)) - 0.55) * 100))
+                    + max(0, 20 - abs(abs(float(row.get("Delta", 0))) - 0.55) * 100)
                     + max(0, 10 - spread * 100), 1
                 ),
             })
@@ -226,7 +226,7 @@ def scan_stock_option_chain(client, symbol, security_id, bias=None, strategy="BT
                 "Spread %": round(spread * 100, 2), "Delta": round(delta, 3),
                 "Volume": volume, "Previous Volume": previous_volume, "OI": oi,
                 "Previous OI": previous_oi, "OI Change": oi_change,
-                "Premium Change %": round(premium_change_pct, 2),
+                "Premium Change %": round(premium_change_pct, 2), "Previous Close": previous_close,
                 "Bid Qty": bid_qty, "Ask Qty": ask_qty, "Depth Imbalance": round(depth_imbalance, 3),
                 "Score": round(score, 1), "Distance": abs(strike - spot),
                 "Security ID": leg.get("security_id"),
