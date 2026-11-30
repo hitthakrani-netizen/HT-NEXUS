@@ -238,13 +238,14 @@ def scan_stock_option_chain(client, symbol, security_id, bias=None, strategy="BT
     # Option-chain legs do not expose a per-contract last-trade timestamp.
     # Verify all shortlisted legs in one NSE_FNO quote request and rank only
     # contracts with a fresh LTT, positive volume/OI and a live two-sided book.
-    calls = _refresh_candidates_from_marketfeed(client, calls)
-    puts = _refresh_candidates_from_marketfeed(client, puts)
-    calls = sorted(calls, key=lambda r: (-r["Score"], r["Distance"]))[:5]
-    puts = sorted(puts, key=lambda r: (-r["Score"], r["Distance"]))[:5]
+    validated_rows = _refresh_candidates_from_marketfeed(client, calls + puts)
+    calls = sorted((r for r in validated_rows if r["Type"] == "CALL"),
+                   key=lambda r: (-r["Score"], r["Distance"]))[:5]
+    puts = sorted((r for r in validated_rows if r["Type"] == "PUT"),
+                  key=lambda r: (-r["Score"], r["Distance"]))[:5]
     best_list = calls if preferred == "CALL" else puts if preferred == "PUT" else []
-    near_strikes = sorted({r["Strike"] for r in rows}, key=lambda strike: abs(strike - spot))[:5]
-    near_rows = [r for r in rows if r["Strike"] in near_strikes]
+    near_strikes = sorted({r["Strike"] for r in validated_rows}, key=lambda strike: abs(strike - spot))[:5]
+    near_rows = [r for r in validated_rows if r["Strike"] in near_strikes]
     def flow(side):
         group = [r for r in near_rows if r["Type"] == side]
         if not group:
