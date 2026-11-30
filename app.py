@@ -492,7 +492,7 @@ if "stock_signals" in st.session_state and st.session_state.get("stock_signals_s
             contract = option_result["best"]
             st.success(f"FINAL OPTION-CHECKED CANDIDATE: {best['symbol']} {contract['Type']} {contract['Strike']} • Expiry {contract['Expiry']} • LTP ₹{contract['LTP']:.2f} • Indicative buy ₹{contract['BUY (Ask)']:.2f} • Spread {contract['Spread %']:.2f}% • OI {contract['OI']:,} • Volume {contract['Volume']:,}")
             st.caption(f"Premium SL ₹{contract['SL']:.2f} • T1 ₹{contract['Target 1']:.2f} • T2 ₹{contract['Target 2']:.2f} • Delta {contract['Delta']:.3f} • Read-only; no order is placed.")
-            st.caption(f"Option quote verified: {contract.get('Quote Time', 'N/A')} • age {contract.get('Quote Age (s', 999):.0f}s • source {contract.get('Quote Source', 'Dhan NSE_FNO snapshot')}")
+            st.caption(f"Option quote verified: {contract.get('Quote Time', 'N/A')} • age {contract.get('Quote Age (s)', 999):.0f}s • source {contract.get('Quote Source', 'Dhan NSE_FNO snapshot')}")
         elif st.session_state.get("stock_option_error"):
             st.error("NO TRADE — stock setup passed, but Dhan option validation failed. " + st.session_state["stock_option_error"])
         else:
