@@ -86,6 +86,7 @@ def test_stock_option_chain_uses_equity_underlying_and_selects_call(monkeypatch)
     assert result["best"]["Quote Source"] == "Dhan NSE_FNO /marketfeed/quote"
     assert result["best"]["Quote Age (s)"] >= 0
     assert client.quote_calls[0][1] == "NSE_FNO"
+    assert len(client.quote_calls) == 1
 
 
 def test_stock_option_chain_selects_put_for_short_bias(monkeypatch):
