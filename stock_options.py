@@ -6,6 +6,141 @@ from zoneinfo import ZoneInfo
 IST = ZoneInfo("Asia/Kolkata")
 
 
+MAX_OPTION_QUOTE_AGE_SECONDS = 180
+
+
+def _parse_quote_time(value):
+    """Parse Dhan marketfeed last_trade_time into exchange-local time."""
+    if value is None or not str(value).strip():
+        raise ValueError("option quote has no last_trade_time")
+    if isinstance(value, (int, float)) or str(value).strip().isdigit():
+        return datetime.fromtimestamp(float(value), IST)
+    text = str(value).strip()
+    for fmt in ("%d/%m/%Y %H:%M:%S", "%Y-%m-%d %H:%M:%S", "%d-%m-%Y %H:%M:%S"):
+        try:
+            return datetime.strptime(text, fmt).replace(tzinfo=IST)
+        except ValueError:
+            continue
+    parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    return parsed.replace(tzinfo=IST) if parsed.tzinfo is None else parsed.astimezone(IST)
+
+
+def _top_of_book(quote, side):
+    depth = quote.get("depth") if isinstance(quote, dict) else None
+    levels = depth.get(side) if isinstance(depth, dict) else None
+    if isinstance(levels, dict):
+        levels = [levels]
+    if not isinstance(levels, list):
+        return 0.0, 0
+    for level in levels:
+        if not isinstance(level, dict):
+            continue
+        try:
+            price = float(level.get("price", 0) or 0)
+            quantity = int(float(level.get("quantity", 0) or 0))
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if price > 0 and quantity > 0:
+            return price, quantity
+    return 0.0, 0
+
+
+def _refresh_candidates_from_marketfeed(client, candidates, now=None,
+                                        max_age_seconds=MAX_OPTION_QUOTE_AGE_SECONDS):
+    """Revalidate option-chain candidates with a timestamped NSE_FNO quote.
+
+    The option-chain endpoint supplies strikes/Greeks and indicative prices,
+    but does not expose a per-leg last-trade timestamp. A separate Dhan
+    /marketfeed/quote snapshot verifies the selected contract's LTT, LTP,
+    day volume, OI and current best bid/ask before it can be called tradable.
+    """
+    candidates = [row for row in (candidates or []) if isinstance(row, dict)]
+    security_ids = []
+    for row in candidates:
+        try:
+            sid = int(row.get("Security ID"))
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if sid > 0 and sid not in security_ids:
+            security_ids.append(sid)
+    if not security_ids:
+        return []
+
+    payload = client.quote(security_ids, "NSE_FNO")
+    if not isinstance(payload, dict) or payload.get("status") == "failure":
+        raise ValueError("Dhan NSE_FNO option quote returned an invalid/failure response.")
+    data = payload.get("data")
+    segment = data.get("NSE_FNO") if isinstance(data, dict) else None
+    if not isinstance(segment, dict):
+        raise ValueError("Dhan NSE_FNO option quote is missing data.NSE_FNO.")
+
+    current = now or datetime.now(IST)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=IST)
+    else:
+        current = current.astimezone(IST)
+
+    validated = []
+    for original in candidates:
+        try:
+            security_id = int(original.get("Security ID"))
+            quote = segment.get(str(security_id), segment.get(security_id))
+            if not isinstance(quote, dict):
+                continue
+            trade_time = _parse_quote_time(quote.get("last_trade_time"))
+            age = (current - trade_time).total_seconds()
+            if age < -5 or age > max_age_seconds:
+                continue
+
+            ltp = float(quote.get("last_price", 0) or 0)
+            volume = int(float(quote.get("volume", 0) or 0))
+            oi = int(float(quote.get("oi", 0) or 0))
+            bid, bid_qty = _top_of_book(quote, "buy")
+            ask, ask_qty = _top_of_book(quote, "sell")
+            if ltp <= 0 or volume <= 0 or oi <= 0:
+                continue
+            if bid <= 0 or ask < bid or ask_qty <= 0 or bid_qty <= 0:
+                continue
+            mid = (bid + ask) / 2
+            spread = (ask - bid) / mid if mid > 0 else 999
+            if spread > 0.12:
+                continue
+
+            row = dict(original)
+            buy = ask
+            stop = round(buy * 0.85, 2)
+            risk = buy - stop
+            previous_oi = int(row.get("Previous OI", 0) or 0)
+            previous_close = float(row.get("Previous Close", 0) or 0)
+            row.update({
+                "LTP": round(ltp, 2),
+                "BUY (Ask)": round(buy, 2),
+                "SL": stop,
+                "Target 1": round(buy + risk, 2),
+                "Target 2": round(buy + 2 * risk, 2),
+                "Spread %": round(spread * 100, 2),
+                "Volume": volume,
+                "OI": oi,
+                "OI Change": oi - previous_oi if previous_oi > 0 else 0,
+                "Premium Change %": round((ltp / previous_close - 1) * 100, 2) if previous_close > 0 else 0.0,
+                "Bid Qty": bid_qty,
+                "Ask Qty": ask_qty,
+                "Depth Imbalance": round((bid_qty - ask_qty) / (bid_qty + ask_qty), 3),
+                "Quote Time": trade_time.isoformat(),
+                "Quote Age (s)": round(max(0.0, age), 1),
+                "Quote Source": "Dhan NSE_FNO /marketfeed/quote",
+                "Score": round(
+                    30 + min(volume / 100000, 20) + min(oi / 1000000, 20)
+                    + max(0, 20 - abs(abs(float(row.get("Delta", 0))) - 0.55) * 100)
+                    + max(0, 10 - spread * 100), 1
+                ),
+            })
+            validated.append(row)
+        except (TypeError, ValueError, OverflowError):
+            continue
+    return validated
+
+
 def scan_stock_option_chain(client, symbol, security_id, bias=None, strategy="BTST"):
     """Return a liquid contract whose expiry survives the intended holding window."""
     strategy = str(strategy).upper()
@@ -91,7 +226,7 @@ def scan_stock_option_chain(client, symbol, security_id, bias=None, strategy="BT
                 "Spread %": round(spread * 100, 2), "Delta": round(delta, 3),
                 "Volume": volume, "Previous Volume": previous_volume, "OI": oi,
                 "Previous OI": previous_oi, "OI Change": oi_change,
-                "Premium Change %": round(premium_change_pct, 2),
+                "Premium Change %": round(premium_change_pct, 2), "Previous Close": previous_close,
                 "Bid Qty": bid_qty, "Ask Qty": ask_qty, "Depth Imbalance": round(depth_imbalance, 3),
                 "Score": round(score, 1), "Distance": abs(strike - spot),
                 "Security ID": leg.get("security_id"),
@@ -99,9 +234,18 @@ def scan_stock_option_chain(client, symbol, security_id, bias=None, strategy="BT
     calls = sorted((r for r in rows if r["Type"] == "CALL"), key=lambda r: (-r["Score"], r["Distance"]))[:5]
     puts = sorted((r for r in rows if r["Type"] == "PUT"), key=lambda r: (-r["Score"], r["Distance"]))[:5]
     preferred = "CALL" if bias == "LONG" else "PUT" if bias == "SHORT" else None
+
+    # Option-chain legs do not expose a per-contract last-trade timestamp.
+    # Verify all shortlisted legs in one NSE_FNO quote request and rank only
+    # contracts with a fresh LTT, positive volume/OI and a live two-sided book.
+    validated_rows = _refresh_candidates_from_marketfeed(client, calls + puts)
+    calls = sorted((r for r in validated_rows if r["Type"] == "CALL"),
+                   key=lambda r: (-r["Score"], r["Distance"]))[:5]
+    puts = sorted((r for r in validated_rows if r["Type"] == "PUT"),
+                  key=lambda r: (-r["Score"], r["Distance"]))[:5]
     best_list = calls if preferred == "CALL" else puts if preferred == "PUT" else []
-    near_strikes = sorted({r["Strike"] for r in rows}, key=lambda strike: abs(strike - spot))[:5]
-    near_rows = [r for r in rows if r["Strike"] in near_strikes]
+    near_strikes = sorted({r["Strike"] for r in validated_rows}, key=lambda strike: abs(strike - spot))[:5]
+    near_rows = [r for r in validated_rows if r["Strike"] in near_strikes]
     def flow(side):
         group = [r for r in near_rows if r["Type"] == side]
         if not group:

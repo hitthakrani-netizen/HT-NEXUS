@@ -25,11 +25,13 @@ def _leg(delta=0.55):
 
 
 class FakeDhan:
-    def __init__(self, chain, expiries=None):
+    def __init__(self, chain, expiries=None, quotes=None):
         self.chain = chain
         self.expiries = expiries
+        self.quotes = quotes
         self.expiry_calls = []
         self.chain_calls = []
+        self.quote_calls = []
 
     def option_expiries(self, security_id, segment):
         self.expiry_calls.append((security_id, segment))
@@ -38,6 +40,30 @@ class FakeDhan:
     def option_chain(self, security_id, expiry, segment):
         self.chain_calls.append((security_id, expiry, segment))
         return self.chain
+
+    def quote(self, security_ids, segment):
+        self.quote_calls.append((list(security_ids), segment))
+        if self.quotes is not None:
+            return self.quotes
+        trade_time = datetime.now(IST).strftime("%d/%m/%Y %H:%M:%S")
+        return {
+            "status": "success",
+            "data": {
+                "NSE_FNO": {
+                    str(security_id): {
+                        "last_price": 101.5,
+                        "last_trade_time": trade_time,
+                        "volume": 7000,
+                        "oi": 30000,
+                        "depth": {
+                            "buy": [{"price": 101.0, "quantity": 1500}],
+                            "sell": [{"price": 102.0, "quantity": 1200}],
+                        },
+                    }
+                    for security_id in security_ids
+                }
+            },
+        }
 
 
 def test_stock_option_chain_uses_equity_underlying_and_selects_call(monkeypatch):
@@ -52,8 +78,15 @@ def test_stock_option_chain_uses_equity_underlying_and_selects_call(monkeypatch)
     assert result["best"]["Type"] == "CALL"
     assert result["best"]["Strike"] == 1000.0
     assert result["best"]["BUY (Ask)"] == 102.0
-    assert result["best"]["OI"] == 25000
-    assert result["best"]["Volume"] == 5000
+    assert result["best"]["LTP"] == 101.5
+    assert result["best"]["OI"] == 30000
+    assert result["best"]["Volume"] == 7000
+    assert result["best"]["Bid Qty"] == 1500
+    assert result["best"]["Ask Qty"] == 1200
+    assert result["best"]["Quote Source"] == "Dhan NSE_FNO /marketfeed/quote"
+    assert result["best"]["Quote Age (s)"] >= 0
+    assert client.quote_calls[0][1] == "NSE_FNO"
+    assert len(client.quote_calls) == 1
 
 
 def test_stock_option_chain_selects_put_for_short_bias(monkeypatch):
@@ -136,3 +169,72 @@ def test_stock_option_chain_rejects_put_with_positive_delta(monkeypatch):
     result = scan_stock_option_chain(client, "RELIANCE", 2885, "SHORT")
     assert result["puts"] == []
     assert result["best"] is None
+
+
+
+def test_stock_option_chain_rejects_stale_option_marketfeed_quote(monkeypatch):
+    monkeypatch.setattr("stock_options.time.sleep", lambda _: None)
+    stale_payload = {
+        "status": "success",
+        "data": {
+            "NSE_FNO": {
+                "98765": {
+                    "last_price": 101.0,
+                    "last_trade_time": "01/01/1980 00:00:00",
+                    "volume": 5000,
+                    "oi": 25000,
+                    "depth": {
+                        "buy": [{"price": 100.0, "quantity": 1200}],
+                        "sell": [{"price": 102.0, "quantity": 900}],
+                    },
+                }
+            }
+        },
+    }
+    client = FakeDhan(
+        {"data": {"last_price": 1000, "oc": {"1000": {"ce": _leg(), "pe": _leg(-0.55)}}}},
+        quotes=stale_payload,
+    )
+    result = scan_stock_option_chain(client, "RELIANCE", 2885, "LONG")
+    assert result["best"] is None
+    assert result["calls"] == []
+
+
+def test_stock_option_chain_rejects_option_quote_without_two_sided_depth(monkeypatch):
+    monkeypatch.setattr("stock_options.time.sleep", lambda _: None)
+    no_ask = {
+        "status": "success",
+        "data": {
+            "NSE_FNO": {
+                "98765": {
+                    "last_price": 101.0,
+                    "last_trade_time": datetime.now(IST).strftime("%d/%m/%Y %H:%M:%S"),
+                    "volume": 5000,
+                    "oi": 25000,
+                    "depth": {
+                        "buy": [{"price": 100.0, "quantity": 1200}],
+                        "sell": [],
+                    },
+                }
+            }
+        },
+    }
+    client = FakeDhan(
+        {"data": {"last_price": 1000, "oc": {"1000": {"ce": _leg(), "pe": _leg(-0.55)}}}},
+        quotes=no_ask,
+    )
+    result = scan_stock_option_chain(client, "RELIANCE", 2885, "LONG")
+    assert result["best"] is None
+
+
+def test_stock_option_chain_fails_closed_when_option_quote_segment_is_missing(monkeypatch):
+    monkeypatch.setattr("stock_options.time.sleep", lambda _: None)
+    client = FakeDhan(
+        {"data": {"last_price": 1000, "oc": {"1000": {"ce": _leg(), "pe": _leg(-0.55)}}}},
+        quotes={"status": "success", "data": {"NSE_EQ": {}}},
+    )
+    try:
+        scan_stock_option_chain(client, "RELIANCE", 2885, "LONG")
+        assert False, "expected missing NSE_FNO quote segment to fail closed"
+    except ValueError as exc:
+        assert "missing data.NSE_FNO" in str(exc)
