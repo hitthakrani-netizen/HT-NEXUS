@@ -231,14 +231,14 @@ def scan_stock_option_chain(client, symbol, security_id, bias=None, strategy="BT
                 "Score": round(score, 1), "Distance": abs(strike - spot),
                 "Security ID": leg.get("security_id"),
             })
-    calls = sorted((r for r in rows if r["Type"] == "CALL"), key=lambda r: (-r["Score"], r["Distance"]))[:5]
-    puts = sorted((r for r in rows if r["Type"] == "PUT"), key=lambda r: (-r["Score"], r["Distance"]))[:5]
     preferred = "CALL" if bias == "LONG" else "PUT" if bias == "SHORT" else None
 
-    # Option-chain legs do not expose a per-contract last-trade timestamp.
-    # Verify all shortlisted legs in one NSE_FNO quote request and rank only
-    # contracts with a fresh LTT, positive volume/OI and a live two-sided book.
-    validated_rows = _refresh_candidates_from_marketfeed(client, calls + puts)
+    # Do not truncate the option chain before the timestamped marketfeed check:
+    # the highest chain-score strikes may have stale LTTs while a lower-ranked
+    # strike is actively trading. Validate every chain-level candidate in one
+    # NSE_FNO quote request, then rank only contracts with a fresh LTT, positive
+    # volume/OI and a live two-sided book.
+    validated_rows = _refresh_candidates_from_marketfeed(client, rows)
     calls = sorted((r for r in validated_rows if r["Type"] == "CALL"),
                    key=lambda r: (-r["Score"], r["Distance"]))[:5]
     puts = sorted((r for r in validated_rows if r["Type"] == "PUT"),

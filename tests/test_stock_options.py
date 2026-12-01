@@ -238,3 +238,51 @@ def test_stock_option_chain_fails_closed_when_option_quote_segment_is_missing(mo
         assert False, "expected missing NSE_FNO quote segment to fail closed"
     except ValueError as exc:
         assert "missing data.NSE_FNO" in str(exc)
+
+
+
+def test_stock_option_chain_checks_beyond_top_five_for_a_fresh_contract(monkeypatch):
+    monkeypatch.setattr("stock_options.time.sleep", lambda _: None)
+    now_text = datetime.now(IST).strftime("%d/%m/%Y %H:%M:%S")
+    option_legs = {}
+    market_quotes = {}
+    expected_ids = []
+    for index in range(6):
+        security_id = 98765 + index
+        expected_ids.append(security_id)
+        leg = _leg()
+        leg["security_id"] = security_id
+        if index < 5:
+            # These five have the strongest option-chain score, but their
+            # marketfeed last-trade timestamps are stale.
+            leg["volume"] = 50000
+            leg["oi"] = 500000
+            quote_time = "01/01/1980 00:00:00"
+        else:
+            # The sixth contract is lower-ranked by chain statistics but has
+            # a current timestamp and a valid two-sided market.
+            leg["volume"] = 1000
+            leg["oi"] = 1000
+            quote_time = now_text
+        option_legs[str(1000 + index)] = {"ce": leg}
+        market_quotes[str(security_id)] = {
+            "last_price": 101.5,
+            "last_trade_time": quote_time,
+            "volume": 1200,
+            "oi": 1500,
+            "depth": {
+                "buy": [{"price": 101.0, "quantity": 100}],
+                "sell": [{"price": 102.0, "quantity": 120}],
+            },
+        }
+
+    client = FakeDhan(
+        {"data": {"last_price": 1000, "oc": option_legs}},
+        quotes={"status": "success", "data": {"NSE_FNO": market_quotes}},
+    )
+    result = scan_stock_option_chain(client, "RELIANCE", 2885, "LONG")
+
+    assert client.quote_calls[0][0] == expected_ids
+    assert result["best"] is not None
+    assert result["best"]["Security ID"] == 98770
+    assert result["best"]["Quote Age (s)"] <= 180
