@@ -8,6 +8,10 @@ The app is a research/paper-trading scaffold. It does **not** place, modify, or 
 
 ## Files
 - `app.py` — responsive Streamlit dashboard, scan controls, one-best-signal view, backtest and paper journal.
+- `scanner_engine.py` — UI-independent concurrent universe orchestration, integrity gates, quote revalidation, ranking and BTST deadline checks.
+- `stock_scan_service.py` — UI-independent per-stock Dhan candle fetch, BTST two-stage confirmation, NSE corroboration and optional TradingView CSV confirmation.
+- `scan_runner.py` — end-to-end read-only scan coordinator shared by the dashboard and scheduled workers.
+- `scheduled_scan.py` — command-line BTST worker entry point for a persistent scheduler; emits a compact JSON result and never places orders.
 - `market_data.py` — DhanHQ v2 read-only REST adapter for quotes and historical candles.
 - `indicators.py` — EMA, RSI, MACD, VWAP, ATR, volume ratio and breakout levels.
 - `strategy_engine.py` — stock-only BTST/SWING confirmation engine, multi-timeframe and false-breakout checks, risk levels.
@@ -20,7 +24,7 @@ The app is a research/paper-trading scaffold. It does **not** place, modify, or 
 Python 3.10+ recommended.
 
 ```bash
-pip install streamlit pandas numpy requests
+pip install -r requirements.txt
 ```
 
 ## Credentials — never commit tokens
@@ -81,6 +85,27 @@ The following six independent confirmations are scored rather than all being har
 - Only the highest-ranked stock candidate is displayed; a final trade additionally requires a liquid matching Dhan CALL/PUT contract. Otherwise the app says NO TRADE.
 
 These are transparent starting parameters, not an assertion of accuracy. Backtest and tune only on training data; preserve a later untouched out-of-sample period.
+
+
+## Reusable scan engine and scheduled worker
+
+The stock scan is split into reusable layers:
+- `scanner_engine.py` owns full-universe concurrency, scan-integrity gating, fresh quote checks, strongest-candidate selection and the final BTST completion deadline.
+- `stock_scan_service.py` evaluates one underlying using completed Dhan candles, the BTST shortlist/final confirmation, NSE corroboration and optional uploaded TradingView CSV confirmation.
+- `scan_runner.py` coordinates the live NSE_EQ snapshot, all stock workers and the final liquid CALL/PUT option-chain validation. It does not import Streamlit or use session state.
+- `scheduled_scan.py` is the command-line BTST worker. A persistent scheduler can invoke it at 3:16 PM IST on NSE trading days.
+
+For a scheduled worker, configure these environment variables in the worker's secret manager (never in Git):
+```text
+DHAN_CLIENT_ID
+DHAN_PIN
+DHAN_TOTP_SECRET
+```
+The worker generates a fresh Dhan access token using the configured TOTP setup key. Alternatively, use a current `DHAN_ACCESS_TOKEN` if automatic TOTP login is not configured. Run:
+```bash
+python scheduled_scan.py
+```
+It prints JSON with `SIGNAL`, `NO_TRADE`, `INCOMPLETE_SCAN`, `OUTSIDE_WINDOW` or `DATA_ERROR`. A `SIGNAL` is emitted only when the full stock scan is complete and a matching option contract passes the live quote/liquidity checks. This command-line worker does not itself send Android push notifications; a persistent scheduler and a separately configured notification provider are still required. Scheduler timing is not guaranteed by running a Streamlit page or leaving a phone app open.
 
 ## Backtesting limitations — read before relying on results
 - The included backtest is a baseline engine, not a production-grade event simulator.
