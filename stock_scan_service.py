@@ -9,12 +9,24 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from typing import Callable
 from datetime import time as wall_time
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 
 from nse_confirmation import confirm_stock_with_nse
 from strategy_engine import evaluate_symbol, diagnose_symbol, validate_btst_confirmation
 from tradingview_screener import confirm_with_tradingview
+
+IST = ZoneInfo("Asia/Kolkata")
+
+
+def _now_ist(provider: Callable[[], datetime]) -> datetime:
+    value = pd.Timestamp(provider())
+    if value.tzinfo is None:
+        value = value.tz_localize(IST)
+    else:
+        value = value.tz_convert(IST)
+    return value.to_pydatetime()
 
 
 def scan_one_stock(
@@ -33,7 +45,7 @@ def scan_one_stock(
     stock_context: dict,
     nse_snapshot: dict,
     tv_screener=None,
-    now_provider: Callable[[], datetime] = datetime.now,
+    now_provider: Callable[[], datetime] = lambda: datetime.now(IST),
 ) -> tuple[dict, dict | None]:
     """Fetch completed candles and evaluate one stock, returning diagnostic + signal."""
     intra = pd.DataFrame()
@@ -49,7 +61,7 @@ def scan_one_stock(
 
     try:
         worker_client = client_factory(client.client_id, client.access_token)
-        request_end = now_provider().replace(tzinfo=None)
+        request_end = _now_ist(now_provider).replace(tzinfo=None)
         intra = worker_client.intraday(
             item["security_id"], "NSE_EQ", "EQUITY", interval,
             request_end - timedelta(days=lookback_days), request_end
@@ -58,7 +70,7 @@ def scan_one_stock(
         # Dhan labels candle timestamps by candle start. Only closed bars enter
         # the indicator calculation, including the 3:15 BTST confirmation.
         bar_delta = pd.Timedelta(minutes=int(interval))
-        completed_cutoff = pd.Timestamp(now_provider()) - bar_delta
+        completed_cutoff = pd.Timestamp(_now_ist(now_provider)) - bar_delta
         intra = intra.loc[intra.index <= completed_cutoff]
         daily = daily_candles_loader(
             worker_client, client.client_id, item["security_id"], daily_start.isoformat()
@@ -89,7 +101,7 @@ def scan_one_stock(
                 )
             try:
                 latest_ts = pd.Timestamp(intra.index[-1])
-                scan_end = now_provider()
+                scan_end = _now_ist(now_provider)
                 if latest_ts.tzinfo is None:
                     latest_ts = latest_ts.tz_localize("Asia/Kolkata")
                 candle_close_ts = latest_ts + pd.Timedelta(minutes=int(interval))
