@@ -24,7 +24,7 @@ The app is a research/paper-trading scaffold. It does **not** place, modify, or 
 Python 3.10+ recommended.
 
 ```bash
-pip install streamlit pandas numpy requests
+pip install -r requirements.txt
 ```
 
 ## Credentials — never commit tokens
