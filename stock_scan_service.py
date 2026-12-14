@@ -1,0 +1,158 @@
+"""Per-underlying stock evaluation adapter for HT NEXUS.
+
+This module contains the broker-backed candle fetch and strategy confirmation
+for one NSE F&O stock. It has no Streamlit dependency; callers inject the
+Dhan client factory and daily-history loader.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+from typing import Callable
+from datetime import time as wall_time
+
+import pandas as pd
+
+from nse_confirmation import confirm_stock_with_nse
+from strategy_engine import evaluate_symbol, diagnose_symbol, validate_btst_confirmation
+from tradingview_screener import confirm_with_tradingview
+
+
+def scan_one_stock(
+    item: dict,
+    *,
+    live_quotes: dict,
+    live_quote_errors: dict,
+    client,
+    client_factory: Callable,
+    daily_candles_loader: Callable,
+    lookback_days: int,
+    daily_start,
+    interval: int | str,
+    strategy: str,
+    scan_started_at: datetime,
+    stock_context: dict,
+    nse_snapshot: dict,
+    tv_screener=None,
+    now_provider: Callable[[], datetime] = datetime.now,
+) -> tuple[dict, dict | None]:
+    """Fetch completed candles and evaluate one stock, returning diagnostic + signal."""
+    intra = pd.DataFrame()
+    daily = pd.DataFrame()
+    symbol = str(item.get("symbol", "UNKNOWN"))
+    quote = live_quotes.get(symbol)
+    if quote is None:
+        return {
+            "Stock": symbol, "Intraday candles": 0, "Daily candles": 0,
+            "Status": "Rejected: no fresh NSE_EQ live quote — "
+                      + live_quote_errors.get(symbol, "quote missing or stale")
+        }, None
+
+    try:
+        worker_client = client_factory(client.client_id, client.access_token)
+        request_end = now_provider().replace(tzinfo=None)
+        intra = worker_client.intraday(
+            item["security_id"], "NSE_EQ", "EQUITY", interval,
+            request_end - timedelta(days=lookback_days), request_end
+        )
+
+        # Dhan labels candle timestamps by candle start. Only closed bars enter
+        # the indicator calculation, including the 3:15 BTST confirmation.
+        bar_delta = pd.Timedelta(minutes=int(interval))
+        completed_cutoff = pd.Timestamp(now_provider()) - bar_delta
+        intra = intra.loc[intra.index <= completed_cutoff]
+        daily = daily_candles_loader(
+            worker_client, client.client_id, item["security_id"], daily_start.isoformat()
+        )
+        diagnostic = {
+            "Stock": symbol, "Intraday candles": len(intra), "Daily candles": len(daily),
+            "Status": "Data OK" if len(intra) >= 220 and len(daily) >= 205
+            else f"Insufficient history: need 220 intraday / 205 daily; got {len(intra)} / {len(daily)}"
+        }
+
+        signal = evaluate_symbol(
+            symbol, intra, daily, stock_context,
+            strategy=strategy, sector_relative_strength=None, enforce_btst_window=False
+        )
+        if strategy == "BTST":
+            scan_day = scan_started_at.date()
+            today_mask = intra.index.date == scan_day
+            pre_mask = today_mask & (intra.index.time >= wall_time(15, 0)) & (intra.index.time < wall_time(15, 15))
+            post_mask = today_mask & (intra.index.time >= wall_time(15, 15))
+            pre_rows = intra.loc[pre_mask]
+            post_rows = intra.loc[post_mask]
+            pre_signal = None
+            if not pre_rows.empty and not post_rows.empty:
+                pre_history = intra.loc[intra.index <= pre_rows.index[-1]]
+                pre_signal = evaluate_symbol(
+                    symbol, pre_history, daily, stock_context,
+                    strategy="BTST", sector_relative_strength=None, enforce_btst_window=False
+                )
+            try:
+                latest_ts = pd.Timestamp(intra.index[-1])
+                scan_end = now_provider()
+                if latest_ts.tzinfo is None:
+                    latest_ts = latest_ts.tz_localize("Asia/Kolkata")
+                candle_close_ts = latest_ts + pd.Timedelta(minutes=int(interval))
+                candle_age = (scan_end - candle_close_ts.to_pydatetime()).total_seconds() / 60
+            except Exception:
+                candle_age = 999.0
+            btst_ok, btst_reason = validate_btst_confirmation(
+                pre_signal, signal, candle_age, int(interval)
+            )
+            if not btst_ok:
+                diagnostic["Status"] = "Rejected: BTST confirmation — " + btst_reason
+                signal = None
+            else:
+                signal["pre_confirmation_rank"] = float(pre_signal.get("rank_score", 0))
+                signal["confirmation_candle_age_min"] = round(candle_age, 1)
+
+        if signal:
+            nse_check = confirm_stock_with_nse(nse_snapshot, symbol, signal["side"])
+            signal["nse_confirmation"] = nse_check
+            # Public NSE pages are supplementary, not a substitute for Dhan data.
+            if nse_check.get("conflict"):
+                diagnostic["Status"] = "Rejected: NSE evidence conflicts — " + nse_check.get("reason", "NSE evidence conflicts with Dhan.")
+                signal = None
+            else:
+                bonus = float(nse_check.get("score_bonus", 0) or 0) if nse_check.get("aligned") else 0.0
+                signal["score"] = min(100.0, float(signal.get("score", 0)) + bonus)
+                signal["rank_score"] = min(100.0, float(signal.get("rank_score", 0)) + bonus)
+                label = "NSE confirmation" if nse_check.get("aligned") else "NSE corroboration unavailable/insufficient; Dhan technical checks used"
+                signal["reasons"] += "; " + label + ": " + nse_check.get("reason", "")
+
+        if signal and tv_screener is not None:
+            tv_check = confirm_with_tradingview(signal, tv_screener)
+            signal["tradingview_confirmation"] = tv_check
+            if not tv_check.get("matched") or not tv_check.get("aligned"):
+                diagnostic["Status"] = "Rejected: TradingView confirmation — " + tv_check.get("reason", "No confirmation")
+                signal = None
+            else:
+                signal["score"] = min(100.0, float(signal.get("score", 0)) + 5.0)
+                signal["reasons"] += "; TradingView: " + tv_check.get("reason", "")
+
+        if signal is None and diagnostic["Status"] == "Data OK":
+            details = diagnose_symbol(intra, daily, strategy=strategy)
+            diagnostic.update(details)
+            diagnostic["Status"] = "No setup: " + details.get(
+                "Best-side diagnostic",
+                "one or more stock confirmation checks did not pass."
+            )
+
+        if signal:
+            signal["sector"] = item.get("sector", "UNKNOWN")
+            # Engine validates the timestamp and refreshes levels after every
+            # underlying has finished scanning, so the quote is still fresh.
+            signal["_live_quote"] = quote
+            if tv_screener is None:
+                signal["tradingview_confirmation"] = {
+                    "matched": False, "aligned": False, "score": 0,
+                    "reason": "CSV not supplied; NSE public stock snapshot + Dhan candle confirmation used."
+                }
+        return diagnostic, signal
+    except Exception as exc:
+        return {
+            "Stock": symbol,
+            "Intraday candles": len(intra),
+            "Daily candles": len(daily),
+            "Status": f"SCAN ERROR: {type(exc).__name__}: {str(exc)[:450]}"
+        }, None
