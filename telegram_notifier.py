@@ -1,0 +1,84 @@
+"""Optional Telegram delivery for scheduled HT NEXUS scan results.
+
+Credentials are read only from environment variables. Never log the bot token.
+"""
+from __future__ import annotations
+
+import os
+from typing import Any
+
+import requests
+
+TELEGRAM_API = "https://api.telegram.org"
+
+
+class TelegramNotificationError(RuntimeError):
+    """Raised when Telegram rejects or cannot deliver a notification."""
+
+
+def format_scan_message(result: dict[str, Any]) -> str:
+    status = str(result.get("status", "UNKNOWN"))
+    lines = [
+        "🔔 HT NEXUS — BTST SCANNER",
+        f"Status: {status}",
+        f"Time (IST): {result.get('generated_at_ist', 'N/A')}",
+    ]
+    if status == "SIGNAL":
+        lines.extend([
+            "",
+            f"Stock: {result.get('stock', 'N/A')}",
+            f"Direction: {result.get('direction', 'N/A')}",
+            f"Option: {result.get('option_type', 'N/A')}",
+            f"Strike: {result.get('strike', 'N/A')}",
+            f"Expiry: {result.get('expiry', 'N/A')}",
+            f"Option LTP: {result.get('option_ltp', 'N/A')}",
+            f"Buy Ask: {result.get('option_buy_ask', 'N/A')}",
+            f"Option SL: {result.get('option_stop_loss', 'N/A')}",
+            f"Target 1: {result.get('option_target_1', 'N/A')}",
+            f"Target 2: {result.get('option_target_2', 'N/A')}",
+            f"OI: {result.get('option_oi', 'N/A')} | Volume: {result.get('option_volume', 'N/A')}",
+            f"Spread: {result.get('option_spread_pct', 'N/A')}%",
+            "",
+            "Signal only — no orders placed. Verify prices before acting.",
+        ])
+    elif status == "NO_TRADE":
+        lines.extend(["", "No stock option setup passed all validation checks."])
+    elif status == "INCOMPLETE_SCAN":
+        lines.extend(["", "Scan incomplete. No trade signal is being issued."])
+    elif status == "DATA_ERROR":
+        lines.extend(["", f"Data error: {result.get('error', 'Unknown error')}"])
+    elif status == "OUTSIDE_WINDOW":
+        lines.extend(["", result.get("message", "Worker ran outside the BTST window.")])
+    return "\n".join(lines)
+
+
+def send_telegram_message(
+    result: dict[str, Any],
+    *,
+    bot_token: str | None = None,
+    chat_id: str | None = None,
+    session=requests,
+) -> bool:
+    token = (bot_token if bot_token is not None else os.getenv("TELEGRAM_BOT_TOKEN", "")).strip()
+    destination = (chat_id if chat_id is not None else os.getenv("TELEGRAM_CHAT_ID", "")).strip()
+    if not token or not destination:
+        return False
+
+    url = f"{TELEGRAM_API}/bot{token}/sendMessage"
+    payload = {
+        "chat_id": destination,
+        "text": format_scan_message(result),
+        "disable_web_page_preview": True,
+    }
+    try:
+        response = session.post(url, json=payload, timeout=(3, 10))
+        response.raise_for_status()
+        body = response.json()
+    except requests.RequestException as exc:
+        raise TelegramNotificationError("Telegram request failed.") from exc
+    except (ValueError, TypeError) as exc:
+        raise TelegramNotificationError("Telegram returned an invalid response.") from exc
+
+    if not isinstance(body, dict) or body.get("ok") is not True:
+        raise TelegramNotificationError("Telegram did not accept the notification.")
+    return True
