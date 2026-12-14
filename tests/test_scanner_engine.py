@@ -153,3 +153,34 @@ def test_engine_marks_missing_liquid_option_as_no_trade_error():
 
     assert len(result.signals) == 1  # stock candidate retained for diagnostics
     assert result.option_error == "No option contract passed the live liquidity and quote checks."
+
+
+
+def test_engine_rechecks_underlying_quote_after_option_chain_latency():
+    clock_values = iter([
+        datetime(2026, 12, 14, 11, 0, 5, tzinfo=IST),
+        datetime(2026, 12, 14, 11, 3, 30, tzinfo=IST),
+    ])
+
+    def quote_validator(candidate, quote, now):
+        if now.minute >= 3:
+            return False, "quote exceeded maximum age"
+        return True, "fresh"
+
+    result = run_scan(
+        universe=[{"symbol": "AAA"}],
+        strategy="SWING",
+        interval=5,
+        scan_started_at=datetime(2026, 12, 14, 11, 0, tzinfo=IST),
+        scan_one_stock=lambda item: (
+            {"Stock": "AAA", "Status": "Data OK"},
+            {"symbol": "AAA", "rank_score": 95, "score": 90, "_live_quote": {"last_price": 100}},
+        ),
+        live_quote_validator=quote_validator,
+        option_validator=lambda signal: {"best": {"Type": "CALL", "Strike": 100}},
+        clock=lambda: next(clock_values),
+    )
+
+    assert result.signals == []
+    assert result.option_result is None
+    assert "final freshness validation" in result.option_error
