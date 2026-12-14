@@ -72,3 +72,26 @@ def test_worker_summary_includes_contract_only_after_option_validation():
     assert summary["stock"] == "AAA"
     assert summary["option_type"] == "CALL"
     assert summary["strike"] == 100
+
+
+
+def test_main_sends_telegram_notification_for_data_error(monkeypatch, capsys):
+    sent = []
+
+    def fail_scan():
+        raise RuntimeError("Missing DHAN_CLIENT_ID environment variable.")
+
+    monkeypatch.setattr(scheduled_scan, "run_btst_worker", fail_scan)
+    monkeypatch.setattr(
+        scheduled_scan, "send_telegram_message",
+        lambda result: sent.append(result.copy()) or True,
+    )
+
+    exit_code = scheduled_scan.main()
+    output = capsys.readouterr().out
+
+    assert exit_code == 1
+    assert len(sent) == 1
+    assert sent[0]["status"] == "DATA_ERROR"
+    assert sent[0]["notification"] == "SENT"
+    assert '"status": "DATA_ERROR"' in output
