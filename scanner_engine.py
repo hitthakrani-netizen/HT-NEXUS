@@ -81,7 +81,19 @@ def run_scan(
     ) as pool:
         futures = [pool.submit(scan_one_stock, item) for item in universe]
         for index, future in enumerate(as_completed(futures), start=1):
-            diagnostic, signal = future.result()
+            try:
+                diagnostic, signal = future.result()
+                if not isinstance(diagnostic, dict):
+                    raise TypeError("Stock worker returned a non-dictionary diagnostic.")
+                if signal is not None and not isinstance(signal, dict):
+                    raise TypeError("Stock worker returned a non-dictionary signal.")
+            except Exception as exc:
+                diagnostic, signal = ({
+                    "Stock": "UNKNOWN",
+                    "Intraday candles": 0,
+                    "Daily candles": 0,
+                    "Status": f"SCAN ERROR: {type(exc).__name__}: {str(exc)[:450]}",
+                }, None)
             diagnostics.append(diagnostic)
             if signal:
                 candidates.append(signal)
@@ -100,9 +112,14 @@ def run_scan(
         })
     else:
         fresh_candidates = []
-        for candidate in candidates:
+        for raw_candidate in candidates:
+            # Keep the worker's original record intact for diagnostics/retries.
+            candidate = dict(raw_candidate)
             quote = candidate.pop("_live_quote", None)
-            quote_ok, quote_reason = live_quote_validator(candidate, quote, finished)
+            try:
+                quote_ok, quote_reason = live_quote_validator(candidate, quote, finished)
+            except Exception as exc:
+                quote_ok, quote_reason = False, f"validator error: {type(exc).__name__}: {str(exc)[:250]}"
             if not quote_ok:
                 diagnostics.append({
                     "Stock": candidate.get("symbol", "UNKNOWN"),
@@ -167,10 +184,27 @@ def run_scan(
     if signals and option_validator and (strategy != "BTST" or phase == "CONFIRMED"):
         try:
             option_result = option_validator(strongest)
+            if not isinstance(option_result, dict):
+                raise TypeError("Option validator returned an invalid result.")
+            if not isinstance(option_result.get("best"), dict):
+                option_error = "No option contract passed the live liquidity and quote checks."
         except Exception as exc:
             option_error = str(exc)
 
+    # The BTST deadline covers the complete scan, including the final option
+    # chain + live quote validation. Never release a signal after the cutoff.
     completed = _as_ist(clock())
+    if strategy == "BTST" and signals and completed.time().replace(tzinfo=None) > time(15, 29, 59):
+        phase = "OUTSIDE_WINDOW"
+        signals = []
+        option_result = None
+        option_error = None
+        diagnostics.append({
+            "Stock": "BTST",
+            "Intraday candles": 0,
+            "Daily candles": 0,
+            "Status": "NO TRADE: complete stock + option validation finished after 3:29:59 PM IST.",
+        })
     return ScanResult(
         signals=signals,
         diagnostics=diagnostics,
