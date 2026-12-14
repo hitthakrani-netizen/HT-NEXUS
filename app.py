@@ -3,7 +3,6 @@ import os
 import streamlit as st
 import pandas as pd
 from datetime import datetime, timedelta
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from zoneinfo import ZoneInfo
 from market_data import DhanDataClient, generate_access_token, parse_universe
 from strategy_engine import evaluate_symbol, diagnose_symbol, validate_btst_confirmation
@@ -16,6 +15,7 @@ from fno_universe import load_nse_stock_fno_universe, UniverseError
 from live_market_data import extract_dhan_nse_eq_quotes, apply_live_quote_to_signal
 from scan_integrity import assess_scan_coverage
 from signal_ranking import select_strongest_signal
+from scanner_engine import run_scan
 
 IST=ZoneInfo("Asia/Kolkata")
 st.set_page_config(page_title="HT NEXUS", page_icon="📈", layout="wide", initial_sidebar_state="collapsed")
@@ -347,97 +347,38 @@ if st.button("🚀 ONE-CLICK SCAN — STOCK + CALL / PUT",type="primary", disabl
                         "Status": f"SCAN ERROR: {type(exc).__name__}: {str(exc)[:450]}"
                     }, None
 
-            # Four isolated workers overlap network latency; market_data.py globally
-            # throttles chart requests to stay below Dhan's 5 requests/second Data API cap.
-            with ThreadPoolExecutor(max_workers=4, thread_name_prefix="htnexus-scan") as pool:
-                futures = [pool.submit(scan_one_stock, item) for item in universe]
-                for i, future in enumerate(as_completed(futures), start=1):
-                    diagnostic, sig = future.result()
-                    diagnostics.append(diagnostic)
-                    if sig:
-                        signals.append(sig)
-                    progress.progress(i / max(len(universe),1))
-        scan_finished_at = datetime.now(IST)
-        scan_coverage = assess_scan_coverage(diagnostics, expected_count=len(universe))
-        st.session_state["scan_integrity"] = scan_coverage
-        if not scan_coverage["complete"]:
-            # Never publish a "strongest" candidate when a stock worker failed
-            # or lacked enough history; an unscanned stock could rank higher.
-            signals = []
-            diagnostics.append({
-                "Stock": "SCAN INTEGRITY", "Intraday candles": 0, "Daily candles": 0,
-                "Status": "INCOMPLETE SCAN: " + scan_coverage["reason"]
-            })
-        elif signals:
-            fresh_signals = []
-            for candidate in signals:
-                quote = candidate.pop("_live_quote", None)
-                quote_ok, quote_reason = apply_live_quote_to_signal(
-                    candidate, quote, now=scan_finished_at
+            def validate_selected_option(strongest):
+                underlying = next((x for x in universe if x["symbol"] == strongest["symbol"]), None)
+                if not underlying:
+                    raise ValueError("Selected stock is missing from the current NSE Stock F&O instrument-master mapping.")
+                return scan_stock_option_chain(
+                    client, strongest["symbol"],
+                    underlying.get("fno_security_id", underlying["security_id"]),
+                    strongest["side"], strategy=strategy
                 )
-                if not quote_ok:
-                    diagnostics.append({
-                        "Stock": candidate.get("symbol", "UNKNOWN"),
-                        "Intraday candles": 0, "Daily candles": 0,
-                        "Status": "Rejected: live NSE_EQ quote — " + quote_reason
-                    })
-                    continue
-                if strategy == "BTST":
-                    try:
-                        candidate_ts = pd.Timestamp(candidate.get("signal_time"))
-                        if candidate_ts.tzinfo is None:
-                            candidate_ts = candidate_ts.tz_localize(IST)
-                        candidate_close_ts = candidate_ts + pd.Timedelta(minutes=int(interval))
-                        final_age = (scan_finished_at - candidate_close_ts.to_pydatetime()).total_seconds() / 60
-                    except Exception:
-                        final_age = 999.0
-                    if not (0 <= final_age <= int(interval) + 7):
-                        diagnostics.append({
-                            "Stock": candidate.get("symbol", "BTST"),
-                            "Intraday candles": 0, "Daily candles": 0,
-                            "Status": "Rejected after full scan: confirmation candle became stale ("
-                                      + str(round(final_age,1)) + " minutes old)."
-                        })
-                        continue
-                    candidate["confirmation_candle_age_min"] = round(final_age,1)
-                fresh_signals.append(candidate)
-            signals = fresh_signals
-        st.session_state["stock_diagnostics"]=diagnostics
-        st.session_state.pop("stock_option_result", None)
-        st.session_state.pop("stock_option_error", None)
-        phase = "NORMAL"
-        if strategy == "BTST":
-            from datetime import time as _time
-            scan_clock = scan_started_at.time().replace(tzinfo=None)
-            if not (_time(15,16) <= scan_clock <= _time(15,29) and scan_finished_at.time().replace(tzinfo=None) <= _time(15,29,59)):
-                phase = "OUTSIDE_WINDOW"
-                signals = []
-                diagnostics.append({"Stock":"BTST","Intraday candles":0,"Daily candles":0,"Status":"Run the one-click BTST scan between 3:16 PM and 3:29 PM IST, after the 3:15 candle has closed."})
-            else:
-                phase = "CONFIRMED" if signals else "NO_TRADE"
-        # Persist exactly one strongest stock after every stock/quote validation.
-        strongest_signal = select_strongest_signal(signals)
-        signals = [strongest_signal] if strongest_signal is not None else []
-        st.session_state["btst_phase_status"] = phase
-        st.session_state["stock_signals"] = signals
-        st.session_state["stock_signals_strategy"] = strategy
-        # One-click flow: validate the selected stock's matching CALL/PUT automatically.
-        may_validate_options = bool(signals) and (strategy != "BTST" or phase == "CONFIRMED")
-        if may_validate_options:
-            strongest = select_strongest_signal(signals)
-            underlying = next((x for x in universe if x["symbol"] == strongest["symbol"]), None)
-            if underlying:
-                try:
-                    st.session_state["stock_option_result"] = scan_stock_option_chain(client,strongest["symbol"],underlying.get("fno_security_id",underlying["security_id"]),strongest["side"],strategy=strategy)
-                except Exception as option_exc:
-                    st.session_state["stock_option_error"] = str(option_exc)
-            else:
-                st.session_state["stock_option_error"] = (
-                    "Selected stock is missing from the current NSE Stock F&O instrument-master mapping."
-                )
-        else:
-            st.session_state["stock_option_result"] = None
-        st.session_state["scan_duration_sec"] = round((datetime.now(IST) - scan_started_at).total_seconds(), 1)
+
+            result = run_scan(
+                universe=universe,
+                strategy=strategy,
+                interval=interval,
+                scan_started_at=scan_started_at,
+                scan_one_stock=scan_one_stock,
+                live_quote_validator=lambda candidate, quote, now: apply_live_quote_to_signal(
+                    candidate, quote, now=now
+                ),
+                option_validator=validate_selected_option,
+                progress_callback=progress.progress,
+                max_workers=4,
+            )
+            st.session_state["scan_integrity"] = result.coverage
+            st.session_state["stock_diagnostics"] = result.diagnostics
+            st.session_state["btst_phase_status"] = result.phase
+            st.session_state["stock_signals"] = result.signals
+            st.session_state["stock_signals_strategy"] = strategy
+            st.session_state["stock_option_result"] = result.option_result
+            if result.option_error:
+                st.session_state["stock_option_error"] = result.option_error
+            st.session_state["scan_duration_sec"] = result.duration_seconds
     except Exception as e:
         st.error(f"Data/API error: {e}")
 
