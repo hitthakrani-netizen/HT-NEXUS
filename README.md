@@ -107,6 +107,27 @@ python scheduled_scan.py
 ```
 It prints JSON with `SIGNAL`, `NO_TRADE`, `INCOMPLETE_SCAN`, `OUTSIDE_WINDOW` or `DATA_ERROR`. A `SIGNAL` is emitted only when the full stock scan is complete and a matching option contract passes the live quote/liquidity checks. This command-line worker does not itself send Android push notifications; a persistent scheduler and a separately configured notification provider are still required. Scheduler timing is not guaranteed by running a Streamlit page or leaving a phone app open.
 
+
+## Telegram BTST notifications
+
+The scheduled BTST worker can send a Telegram message for each run outcome
+(`SIGNAL`, `NO_TRADE`, `INCOMPLETE_SCAN`, `DATA_ERROR`, or
+`OUTSIDE_WINDOW`). If Telegram credentials are absent, the scan still runs and
+the JSON result reports `notification: NOT_CONFIGURED`. A delivery failure is
+reported separately and does not change the scan status.
+
+Create a Telegram bot privately with the verified **@BotFather** account, open
+the new bot chat and press **Start**. Keep the bot token private. In the GitHub
+repository, add these Actions secrets under **Settings → Secrets and variables
+→ Actions**:
+
+- `TELEGRAM_BOT_TOKEN` — the token issued by BotFather.
+- `TELEGRAM_CHAT_ID` — the numeric private chat ID for the chat that started the bot.
+
+The bot cannot initiate a private conversation until the user has opened it and
+sent `/start`. Never commit either value, paste them into issues, or send them
+in chat. The notifier uses Telegram's HTTPS Bot API and does not place trades.
+
 ## Backtesting limitations — read before relying on results
 - The included backtest is a baseline engine, not a production-grade event simulator.
 - Intraday lookback from the UI is limited to 90 calendar days per fetch; the scanner/backtest does not magically create long history.
