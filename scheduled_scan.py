@@ -123,9 +123,6 @@ def main() -> int:
             "status": "DATA_ERROR",
             "error": f"{type(exc).__name__}: {str(exc)[:500]}",
         }
-        print(json.dumps(result, ensure_ascii=False, default=str))
-        return 1
-
     try:
         delivered = send_telegram_message(result)
         result["notification"] = "SENT" if delivered else "NOT_CONFIGURED"
