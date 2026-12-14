@@ -6,14 +6,10 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 from market_data import DhanDataClient, generate_access_token, parse_universe
 from backtest import run_backtest
-from stock_options import scan_stock_option_chain
-from nse_market_data import NSEMarketData
 from tradingview_screener import parse_tradingview_csv
 from fno_universe import load_nse_stock_fno_universe, UniverseError
-from live_market_data import extract_dhan_nse_eq_quotes, apply_live_quote_to_signal
 from signal_ranking import select_strongest_signal
-from scanner_engine import run_scan
-from stock_scan_service import scan_one_stock as scan_stock_service
+from scan_runner import run_stock_scan
 
 IST=ZoneInfo("Asia/Kolkata")
 st.set_page_config(page_title="HT NEXUS", page_icon="📈", layout="wide", initial_sidebar_state="collapsed")
@@ -183,88 +179,27 @@ if st.button("🚀 ONE-CLICK SCAN — STOCK + CALL / PUT",type="primary", disabl
         client=_dhan_client()
         signals=[]; diagnostics=[]; progress=st.progress(0)
         with st.spinner("Fetching real-time NSE_EQ quotes, NSE public corroboration and Dhan candles..."):
-            # One Dhan marketfeed request screens the complete NSE cash-equity
-            # universe in real time. Dhan documents this endpoint as a snapshot
-            # at request time; public NSE website snapshots remain supplementary.
-            quote_payload = client.quote([item["security_id"] for item in universe], "NSE_EQ")
-            # Validate trade timestamps against response-receipt time, not the
-            # earlier request-start time, to avoid false "future quote" rejects
-            # when the network/API response takes several seconds.
-            quote_fetch_time = datetime.now(IST)
-            live_quotes, live_quote_errors = extract_dhan_nse_eq_quotes(
-                quote_payload, universe, now=quote_fetch_time
-            )
-            st.session_state["live_nse_eq_quote_fetched_at"] = quote_fetch_time.strftime("%d-%b-%Y %H:%M:%S IST")
-            st.session_state["live_nse_eq_quote_count"] = len(live_quotes)
-            if not live_quotes:
-                examples = "; ".join(f"{k}: {v}" for k, v in list(live_quote_errors.items())[:4])
-                raise ValueError("No fresh NSE_EQ live quotes were available; scan withheld. " + examples)
-            # NSE public website snapshots are corroboration only, not a licensed real-time feed.
-            nse = NSEMarketData()
-            nse_snapshot = {}
-            nse_errors = {}
-            for key, fn in [
-                ("Most Active Underlying", nse.most_active_underlying),
-                ("Volume Gainers", nse.volume_gainers),
-                ("OI Spurts", nse.oi_spurts),
-            ]:
-                try:
-                    nse_snapshot[key] = fn()
-                except Exception as nse_exc:
-                    nse_errors[key] = str(nse_exc)
-            nse_sources_ready = sum(
-                isinstance(frame, pd.DataFrame) and not frame.empty
-                for frame in nse_snapshot.values()
-            )
-            st.session_state["nse_scan_snapshot"] = nse_snapshot
-            st.session_state["nse_scan_errors"] = nse_errors
-            st.session_state["nse_scan_fetched_at"] = datetime.now(IST).strftime("%d-%b-%Y %H:%M:%S IST")
-            st.session_state["nse_scan_available"] = nse_sources_ready >= 2
-            stock_context = {"regime":"STOCK_ONLY","reason":"NIFTY/index is not fetched or used as a stock filter."}
-            daily_start = datetime.now(IST).date() - timedelta(days=daily_lookback)
-
-            def scan_one_stock(item):
-                return scan_stock_service(
-                    item,
-                    live_quotes=live_quotes,
-                    live_quote_errors=live_quote_errors,
-                    client=client,
-                    client_factory=DhanDataClient,
-                    daily_candles_loader=_cached_daily_candles,
-                    lookback_days=lookback,
-                    daily_start=daily_start,
-                    interval=interval,
-                    strategy=strategy,
-                    scan_started_at=scan_started_at,
-                    stock_context=stock_context,
-                    nse_snapshot=nse_snapshot,
-                    tv_screener=tv_screener,
-                    now_provider=lambda: datetime.now(IST),
-                )
-
-            def validate_selected_option(strongest):
-                underlying = next((x for x in universe if x["symbol"] == strongest["symbol"]), None)
-                if not underlying:
-                    raise ValueError("Selected stock is missing from the current NSE Stock F&O instrument-master mapping.")
-                return scan_stock_option_chain(
-                    client, strongest["symbol"],
-                    underlying.get("fno_security_id", underlying["security_id"]),
-                    strongest["side"], strategy=strategy
-                )
-
-            result = run_scan(
+            output = run_stock_scan(
+                client=client,
                 universe=universe,
                 strategy=strategy,
                 interval=interval,
+                lookback_days=lookback,
+                daily_lookback_days=daily_lookback,
                 scan_started_at=scan_started_at,
-                scan_one_stock=scan_one_stock,
-                live_quote_validator=lambda candidate, quote, now: apply_live_quote_to_signal(
-                    candidate, quote, now=now
-                ),
-                option_validator=validate_selected_option,
+                tv_screener=tv_screener,
                 progress_callback=progress.progress,
+                daily_candles_loader=_cached_daily_candles,
+                clock=lambda: datetime.now(IST),
                 max_workers=4,
             )
+            result = output.result
+            st.session_state["live_nse_eq_quote_fetched_at"] = output.quote_fetched_at.strftime("%d-%b-%Y %H:%M:%S IST")
+            st.session_state["live_nse_eq_quote_count"] = output.quote_count
+            st.session_state["nse_scan_snapshot"] = output.nse_snapshot
+            st.session_state["nse_scan_errors"] = output.nse_errors
+            st.session_state["nse_scan_fetched_at"] = datetime.now(IST).strftime("%d-%b-%Y %H:%M:%S IST")
+            st.session_state["nse_scan_available"] = output.nse_available
             st.session_state["scan_integrity"] = result.coverage
             st.session_state["stock_diagnostics"] = result.diagnostics
             st.session_state["btst_phase_status"] = result.phase
