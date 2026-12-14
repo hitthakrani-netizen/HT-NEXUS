@@ -1,0 +1,51 @@
+name: Scheduled BTST Stock Scan
+
+on:
+  schedule:
+    # 09:46 UTC = 15:16 IST, Monday-Friday. GitHub may delay scheduled runs.
+    - cron: "46 9 * * 1-5"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ht-nexus-scheduled-btst
+  cancel-in-progress: false
+
+jobs:
+  btst-scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install dependencies
+        run: python -m pip install --upgrade pip && pip install -r requirements.txt
+
+      - name: Run read-only BTST scanner
+        id: scan
+        env:
+          DHAN_CLIENT_ID: ${{ secrets.DHAN_CLIENT_ID }}
+          DHAN_PIN: ${{ secrets.DHAN_PIN }}
+          DHAN_TOTP_SECRET: ${{ secrets.DHAN_TOTP_SECRET }}
+          DHAN_ACCESS_TOKEN: ${{ secrets.DHAN_ACCESS_TOKEN }}
+        run: |
+          set -o pipefail
+          python scheduled_scan.py | tee scan-result.json
+
+      - name: Preserve scan result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: btst-scan-result-${{ github.run_id }}
+          path: scan-result.json
+          if-no-files-found: ignore
+          retention-days: 14
