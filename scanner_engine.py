@@ -128,6 +128,9 @@ def run_scan(
                     "Status": "Rejected: live NSE_EQ quote — " + str(quote_reason),
                 })
                 continue
+            # Retain the source snapshot only inside the engine so the final
+            # selected underlying can be freshness-checked after option-chain work.
+            candidate["_raw_live_quote"] = quote
 
             if strategy == "BTST":
                 try:
@@ -181,6 +184,7 @@ def run_scan(
     signals = [strongest] if strongest is not None else []
     option_result = None
     option_error = None
+    selected_quote = signals[0].pop("_raw_live_quote", None) if signals else None
     if signals and option_validator and (strategy != "BTST" or phase == "CONFIRMED"):
         try:
             option_result = option_validator(strongest)
@@ -194,6 +198,25 @@ def run_scan(
     # The BTST deadline covers the complete scan, including the final option
     # chain + live quote validation. Never release a signal after the cutoff.
     completed = _as_ist(clock())
+    if signals:
+        try:
+            final_quote_ok, final_quote_reason = live_quote_validator(
+                dict(signals[0]), selected_quote, completed
+            )
+        except Exception as exc:
+            final_quote_ok, final_quote_reason = False, (
+                f"final quote validator error: {type(exc).__name__}: {str(exc)[:250]}"
+            )
+        if not final_quote_ok:
+            signals = []
+            option_result = None
+            option_error = "Underlying NSE_EQ quote failed final freshness validation: " + str(final_quote_reason)
+            diagnostics.append({
+                "Stock": strongest.get("symbol", "UNKNOWN"),
+                "Intraday candles": 0,
+                "Daily candles": 0,
+                "Status": "NO TRADE: " + option_error,
+            })
     if strategy == "BTST" and signals and completed.time().replace(tzinfo=None) > time(15, 29, 59):
         phase = "OUTSIDE_WINDOW"
         signals = []
