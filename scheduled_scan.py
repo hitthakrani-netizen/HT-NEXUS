@@ -18,6 +18,7 @@ from zoneinfo import ZoneInfo
 from fno_universe import load_nse_stock_fno_universe
 from market_data import DhanDataClient, generate_access_token
 from scan_runner import run_stock_scan
+from telegram_notifier import TelegramNotificationError, send_telegram_message
 
 IST = ZoneInfo("Asia/Kolkata")
 
@@ -124,6 +125,14 @@ def main() -> int:
         }
         print(json.dumps(result, ensure_ascii=False, default=str))
         return 1
+
+    try:
+        delivered = send_telegram_message(result)
+        result["notification"] = "SENT" if delivered else "NOT_CONFIGURED"
+    except TelegramNotificationError as exc:
+        # Notification failure must not hide or rewrite the underlying scan result.
+        result["notification"] = "FAILED"
+        result["notification_error"] = str(exc)
 
     print(json.dumps(result, ensure_ascii=False, default=str))
     return 0 if result.get("status") in {"SIGNAL", "NO_TRADE", "INCOMPLETE_SCAN", "OUTSIDE_WINDOW"} else 1
