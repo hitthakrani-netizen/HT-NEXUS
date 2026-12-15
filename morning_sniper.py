@@ -4,7 +4,9 @@ from __future__ import annotations
 import json
 import os
 import sys
-import time
+from io import BytesIO
+
+import requests
 from datetime import datetime, timedelta, time as clock_time
 from zoneinfo import ZoneInfo
 
@@ -30,6 +32,51 @@ def _client():
     if not token:
         raise RuntimeError("Configure Dhan automatic login secrets or a current access token.")
     return DhanDataClient(cid, token)
+
+
+
+def _nearest_nifty_future_id() -> str:
+    """Resolve the current NIFTY FUTIDX contract from Dhan's fresh detailed master."""
+    response = requests.get(
+        "https://images.dhan.co/api-data/api-scrip-master-detailed.csv",
+        headers={"User-Agent": "HT-NEXUS/1.0", "Accept": "text/csv,*/*"},
+        timeout=25,
+    )
+    response.raise_for_status()
+    master = pd.read_csv(BytesIO(response.content), low_memory=False)
+    required = {"EXCH_ID", "SEGMENT", "SECURITY_ID", "INSTRUMENT", "UNDERLYING_SYMBOL", "SM_EXPIRY_DATE"}
+    if not required.issubset(master.columns):
+        raise ValueError("Dhan instrument master is missing NIFTY futures mapping columns.")
+    rows = master[
+        master["EXCH_ID"].astype(str).str.upper().eq("NSE")
+        & master["SEGMENT"].astype(str).str.upper().eq("D")
+        & master["INSTRUMENT"].astype(str).str.upper().eq("FUTIDX")
+        & master["UNDERLYING_SYMBOL"].astype(str).str.upper().eq("NIFTY")
+    ].copy()
+    rows["expiry"] = pd.to_datetime(rows["SM_EXPIRY_DATE"], errors="coerce").dt.date
+    today = datetime.now(IST).date()
+    rows = rows[rows["expiry"].notna() & (rows["expiry"] >= today)].sort_values("expiry")
+    if rows.empty:
+        raise ValueError("No current NIFTY index-futures contract was found in Dhan's master.")
+    security_id = str(rows.iloc[0]["SECURITY_ID"]).strip()
+    if not security_id.isdigit():
+        raise ValueError("Dhan's NIFTY futures security ID is invalid.")
+    return security_id
+
+
+def _attach_futures_volume(client, index_candles: pd.DataFrame, end: datetime, start: datetime) -> pd.DataFrame:
+    """Use current NIFTY futures volume as a transparent proxy if spot-index volume is absent."""
+    if "volume" in index_candles and pd.to_numeric(index_candles["volume"], errors="coerce").fillna(0).gt(0).any():
+        return index_candles
+    future_id = _nearest_nifty_future_id()
+    futures = client.intraday(future_id, "NSE_FNO", "FUTIDX", "5", start, end)
+    if futures.empty or "volume" not in futures:
+        raise ValueError("Neither NIFTY index nor current NIFTY futures returned usable volume.")
+    result = index_candles.copy()
+    result["volume"] = pd.to_numeric(futures["volume"], errors="coerce").reindex(result.index).fillna(0)
+    if not result["volume"].gt(0).any():
+        raise ValueError("NIFTY futures volume could not be aligned with the index 5-minute candles.")
+    return result
 
 
 def _indicators(frame: pd.DataFrame) -> pd.DataFrame:
@@ -199,6 +246,7 @@ def run_morning_sniper() -> dict:
         candles = client.intraday(
             NIFTY_SECURITY_ID, "IDX_I", "INDEX", "5", start, end
         )
+        candles = _attach_futures_volume(client, candles, end, start)
         setup = evaluate_morning_setup(candles, now)
         if setup["status"] == "NO_TRADE":
             result.update(status="NO_TRADE", reason=setup["reason"])
