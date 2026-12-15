@@ -45,6 +45,21 @@ def format_scan_message(result: dict[str, Any]) -> str:
         lines.extend(["", "No stock option setup passed all validation checks."])
     elif status == "INCOMPLETE_SCAN":
         lines.extend(["", "Scan incomplete. No trade signal is being issued."])
+        coverage = result.get("scan_coverage", {})
+        if coverage:
+            lines.append(
+                f"Coverage: {coverage.get('processed', 0)}/{coverage.get('expected', 0)} "
+                f"| Failed: {coverage.get('failed', 0)}"
+            )
+        failures = result.get("scan_failures", [])
+        if failures:
+            lines.append("Failed stocks (symbol / error class):")
+            lines.extend(
+                f"• {item.get('stock', 'UNKNOWN')} / {item.get('error_type', 'UnknownError')}"
+                for item in failures[:10]
+            )
+            if result.get("scan_failures_truncated"):
+                lines.append("Additional failures omitted; see scan artifact.")
     elif status == "DATA_ERROR":
         lines.extend(["", f"Data error: {result.get('error', 'Unknown error')}"])
     elif status == "OUTSIDE_WINDOW":
