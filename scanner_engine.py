@@ -33,6 +33,9 @@ class ScanResult:
     duration_seconds: float = 0.0
     option_result: Optional[dict] = None
     option_error: Optional[str] = None
+    provisional_signal: Optional[dict] = None
+    provisional_option_result: Optional[dict] = None
+    provisional_option_error: Optional[str] = None
 
     @property
     def strongest_signal(self) -> Optional[dict]:
@@ -102,7 +105,47 @@ def run_scan(
 
     finished = _as_ist(clock())
     coverage = assess_scan_coverage(diagnostics, expected_count=len(universe))
+    provisional_signal = None
+    provisional_option_result = None
+    provisional_option_error = None
     if not coverage["complete"]:
+        # A partial scan may rank only stocks that completed all their own
+        # checks. Keep this explicitly provisional; never publish as SIGNAL.
+        fresh_candidates = []
+        for raw_candidate in candidates:
+            candidate = dict(raw_candidate)
+            quote = candidate.pop("_live_quote", None)
+            try:
+                quote_ok, quote_reason = live_quote_validator(candidate, quote, finished)
+            except Exception as exc:
+                quote_ok, quote_reason = False, f"validator error: {type(exc).__name__}"
+            if not quote_ok:
+                diagnostics.append({
+                    "Stock": candidate.get("symbol", "UNKNOWN"),
+                    "Intraday candles": 0,
+                    "Daily candles": 0,
+                    "Status": "Rejected provisional candidate: live quote — " + str(quote_reason),
+                })
+                continue
+            if strategy == "BTST":
+                try:
+                    signal_time = pd.Timestamp(candidate.get("signal_time"))
+                    if signal_time.tzinfo is None:
+                        signal_time = signal_time.tz_localize(IST)
+                    candle_close = signal_time + pd.Timedelta(minutes=int(interval))
+                    candle_age = (finished - candle_close.to_pydatetime()).total_seconds() / 60
+                except Exception:
+                    candle_age = 999.0
+                if not (
+                    time(15, 16) <= started.time().replace(tzinfo=None) <= time(15, 29)
+                    and finished.time().replace(tzinfo=None) <= time(15, 29, 59)
+                    and 0 <= candle_age <= int(interval) + 7
+                ):
+                    continue
+                candidate["confirmation_candle_age_min"] = round(candle_age, 1)
+            candidate["_raw_live_quote"] = quote
+            fresh_candidates.append(candidate)
+        provisional_signal = select_strongest_signal(fresh_candidates)
         candidates = []
         diagnostics.append({
             "Stock": "SCAN INTEGRITY",
@@ -185,6 +228,19 @@ def run_scan(
     option_result = None
     option_error = None
     selected_quote = signals[0].pop("_raw_live_quote", None) if signals else None
+    provisional_quote = (
+        provisional_signal.pop("_raw_live_quote", None)
+        if provisional_signal is not None else None
+    )
+    if provisional_signal is not None and option_validator:
+        try:
+            provisional_option_result = option_validator(provisional_signal)
+            if not isinstance(provisional_option_result, dict):
+                raise TypeError("Option validator returned an invalid result.")
+            if not isinstance(provisional_option_result.get("best"), dict):
+                provisional_option_error = "No option contract passed the live liquidity and quote checks."
+        except Exception as exc:
+            provisional_option_error = str(exc)
     if signals and option_validator and (strategy != "BTST" or phase == "CONFIRMED"):
         try:
             option_result = option_validator(strongest)
@@ -198,6 +254,21 @@ def run_scan(
     # The BTST deadline covers the complete scan, including the final option
     # chain + live quote validation. Never release a signal after the cutoff.
     completed = _as_ist(clock())
+    if provisional_signal is not None:
+        try:
+            provisional_ok, provisional_reason = live_quote_validator(
+                dict(provisional_signal), provisional_quote, completed
+            )
+        except Exception as exc:
+            provisional_ok, provisional_reason = False, f"final quote validator error: {type(exc).__name__}"
+        if not provisional_ok:
+            provisional_signal = None
+            provisional_option_result = None
+            provisional_option_error = "Underlying quote failed final freshness validation: " + str(provisional_reason)
+        if strategy == "BTST" and completed.time().replace(tzinfo=None) > time(15, 29, 59):
+            provisional_signal = None
+            provisional_option_result = None
+            provisional_option_error = "BTST provisional validation finished after 3:29:59 PM IST."
     if signals:
         try:
             final_quote_ok, final_quote_reason = live_quote_validator(
@@ -238,4 +309,7 @@ def run_scan(
         duration_seconds=round((completed - started).total_seconds(), 1),
         option_result=option_result,
         option_error=option_error,
+        provisional_signal=provisional_signal,
+        provisional_option_result=provisional_option_result,
+        provisional_option_error=provisional_option_error,
     )
