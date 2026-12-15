@@ -140,6 +140,7 @@ def _public_summary(output) -> dict:
             "option_spread_pct": contract.get("Spread %"),
             "option_oi": contract.get("OI"),
             "option_volume": contract.get("Volume"),
+            "order_flow": signal.get("order_flow"),
         })
     elif result.option_error:
         summary["option_validation"] = "FAILED"
