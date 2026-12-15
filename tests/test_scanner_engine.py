@@ -184,3 +184,33 @@ def test_engine_rechecks_underlying_quote_after_option_chain_latency():
     assert result.signals == []
     assert result.option_result is None
     assert "final freshness validation" in result.option_error
+
+
+def test_incomplete_scan_keeps_best_fully_assessed_candidate_as_provisional_only():
+    universe = [{"symbol": "AAA"}, {"symbol": "BBB"}, {"symbol": "CCC"}]
+
+    def scan_one(item):
+        if item["symbol"] == "CCC":
+            return {"Stock": "CCC", "Status": "SCAN ERROR: Dhan timeout"}, None
+        score = 88 if item["symbol"] == "AAA" else 96
+        return (
+            {"Stock": item["symbol"], "Status": "Data OK"},
+            {"symbol": item["symbol"], "side": "LONG", "rank_score": score,
+             "score": score, "entry": 100, "_live_quote": {"last_price": 100}},
+        )
+
+    result = run_scan(
+        universe=universe,
+        strategy="SWING",
+        interval=5,
+        scan_started_at=datetime(2026, 12, 14, 11, 0, tzinfo=IST),
+        scan_one_stock=scan_one,
+        live_quote_validator=_ok_quote,
+        option_validator=lambda signal: {"best": {"Type": "CALL", "Strike": 100}},
+        clock=lambda: datetime(2026, 12, 14, 11, 0, 5, tzinfo=IST),
+    )
+
+    assert result.coverage["complete"] is False
+    assert result.signals == []
+    assert result.provisional_signal["symbol"] == "BBB"
+    assert result.provisional_option_result["best"]["Type"] == "CALL"

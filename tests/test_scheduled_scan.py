@@ -143,3 +143,33 @@ def test_worker_summary_reports_failed_symbols_without_raw_exception_text():
     assert summary["status"] == "INCOMPLETE_SCAN"
     assert summary["scan_failures"] == [{"stock": "AAA", "error_type": "RuntimeError"}]
     assert "super-secret" not in str(summary)
+
+
+def test_incomplete_scan_summary_includes_provisional_candidate_not_final_signal():
+    signal = {
+        "symbol": "AAA", "side": "LONG", "rank_score": 94, "score": 90,
+        "entry": 100, "stop_loss": 98, "target1": 102, "target2": 103,
+        "reasons": "volume and candle confirmation",
+    }
+    contract = {
+        "Type": "CALL", "Strike": 100, "Expiry": "2026-12-31",
+        "LTP": 5.5, "BUY (Ask)": 5.6, "SL": 4.76,
+        "Target 1": 6.44, "Target 2": 7.28,
+        "Spread %": 2.0, "OI": 10000, "Volume": 5000,
+    }
+    scan_result = SimpleNamespace(
+        coverage={"complete": False, "expected": 3, "processed": 3, "failed": 1},
+        duration_seconds=12.5, diagnostics=[], phase="NORMAL",
+        strongest_signal=None, option_result=None, option_error=None,
+        provisional_signal=signal,
+        provisional_option_result={"best": contract},
+        provisional_option_error=None,
+    )
+    output = SimpleNamespace(result=scan_result, quote_count=3)
+
+    summary = scheduled_scan._public_summary(output)
+    assert summary["status"] == "INCOMPLETE_SCAN"
+    assert summary["provisional_stock"] == "AAA"
+    assert summary["provisional_option_type"] == "CALL"
+    assert "stock" not in summary
+    assert "option_type" not in summary
