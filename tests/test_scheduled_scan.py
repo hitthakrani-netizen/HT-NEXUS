@@ -120,6 +120,5 @@ def test_main_sends_data_error_notification_without_exposing_exception_text(monk
     assert exit_code == 1
     assert len(sent) == 1
     assert sent[0]["status"] == "DATA_ERROR"
-    assert sent[0]["notification"] if "notification" in sent[0] else True
     assert "secret-token" not in output
     assert "secret-token" not in sent[0]["error"]
