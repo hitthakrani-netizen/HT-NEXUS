@@ -110,6 +110,8 @@ def extract_dhan_nse_eq_quotes(
                 "volume": volume,
                 "last_trade_time": trade_time.isoformat(),
                 "quote_age_seconds": round(max(0.0, age), 1),
+                # Preserve timestamped visible depth for supplementary flow analysis.
+                "depth": raw.get("depth"),
             }
         except (TypeError, ValueError, OverflowError) as exc:
             reason = str(exc)
