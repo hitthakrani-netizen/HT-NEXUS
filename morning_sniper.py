@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 
 from market_data import DhanDataClient, generate_access_token
+from order_flow import analyze_order_flow
 from stock_options import _refresh_candidates_from_marketfeed
 from telegram_notifier import send_telegram_message
 
@@ -251,6 +252,15 @@ def run_morning_sniper() -> dict:
         if setup["status"] == "NO_TRADE":
             result.update(status="NO_TRADE", reason=setup["reason"])
             return result
+        # NIFTY spot has no conventional order book; use nearest NIFTY futures depth as a proxy.
+        future_id = _nearest_nifty_future_id()
+        future_payload = client.quote([future_id], "NSE_FNO")
+        future_segment = (future_payload.get("data") or {}).get("NSE_FNO", {})
+        future_quote = future_segment.get(str(future_id), {}) if isinstance(future_segment, dict) else {}
+        order_flow = analyze_order_flow(
+            future_quote, "LONG" if setup["bias"] == "CALL" else "SHORT",
+            now=now, max_age_seconds=90,
+        )
         contract = _best_nifty_option(client, setup["bias"], setup["spot"])
         if not contract:
             result.update(status="NO_TRADE", reason="No NIFTY option passed live quote, spread, depth, OI and volume checks.")
@@ -265,6 +275,8 @@ def run_morning_sniper() -> dict:
             "relative_volume": setup["relative_volume"], "spot": setup["spot"],
             "candle_time": setup["candle_time"], "quote_age_seconds": contract["Quote Age (s)"],
             "bid_qty": contract["Bid Qty"], "ask_qty": contract["Ask Qty"],
+            "order_flow": order_flow,
+            "order_flow_source": "Nearest NIFTY FUTIDX visible depth (proxy)",
         })
     except Exception as exc:
         result.update(status="DATA_ERROR", reason=f"{type(exc).__name__}: morning scanner could not validate market data.")
