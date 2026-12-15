@@ -1,0 +1,238 @@
+"""Read-only NIFTY 50 morning options sniper using the completed 09:25-09:30 IST candle."""
+from __future__ import annotations
+
+import json
+import os
+import sys
+import time
+from datetime import datetime, timedelta, time as clock_time
+from zoneinfo import ZoneInfo
+
+import pandas as pd
+
+from market_data import DhanDataClient, generate_access_token
+from stock_options import _refresh_candidates_from_marketfeed
+from telegram_notifier import send_telegram_message
+
+IST = ZoneInfo("Asia/Kolkata")
+NIFTY_SECURITY_ID = 13  # Dhan instrument master: NIFTY 50 index, segment IDX_I
+
+
+def _client():
+    cid = os.getenv("DHAN_CLIENT_ID", "").strip()
+    pin = os.getenv("DHAN_PIN", "").strip()
+    secret = os.getenv("DHAN_TOTP_SECRET", "").strip()
+    token = os.getenv("DHAN_ACCESS_TOKEN", "").strip()
+    if not cid:
+        raise RuntimeError("Missing DHAN_CLIENT_ID.")
+    if pin and secret:
+        token = str(generate_access_token(cid, pin, secret).get("accessToken", "")).strip()
+    if not token:
+        raise RuntimeError("Configure Dhan automatic login secrets or a current access token.")
+    return DhanDataClient(cid, token)
+
+
+def _indicators(frame: pd.DataFrame) -> pd.DataFrame:
+    df = frame.copy().sort_index()
+    for col in ("open", "high", "low", "close", "volume"):
+        if col not in df:
+            df[col] = 0.0
+        df[col] = pd.to_numeric(df[col], errors="coerce")
+    df = df.dropna(subset=["open", "high", "low", "close"])
+    if len(df) < 25:
+        raise ValueError("Insufficient 5-minute NIFTY history to warm EMA21/VWMA20/ATR10.")
+    df["ema21"] = df["close"].ewm(span=21, adjust=False, min_periods=21).mean()
+    typical = (df["high"] + df["low"] + df["close"]) / 3
+    session = pd.Series(df.index.date, index=df.index)
+    pv = typical * df["volume"].clip(lower=0)
+    df["vwap"] = pv.groupby(session).cumsum() / df["volume"].clip(lower=0).groupby(session).cumsum().replace(0, float("nan"))
+    vol = df["volume"].clip(lower=0)
+    df["vwma20"] = (df["close"] * vol).rolling(20, min_periods=20).sum() / vol.rolling(20, min_periods=20).sum().replace(0, float("nan"))
+    prev_close = df["close"].shift(1)
+    tr = pd.concat([
+        df["high"] - df["low"],
+        (df["high"] - prev_close).abs(),
+        (df["low"] - prev_close).abs(),
+    ], axis=1).max(axis=1)
+    atr = tr.rolling(10, min_periods=10).mean()
+    hl2 = (df["high"] + df["low"]) / 2
+    upper = hl2 + 3.0 * atr
+    lower = hl2 - 3.0 * atr
+    final_upper = upper.copy()
+    final_lower = lower.copy()
+    st = pd.Series(index=df.index, dtype=float)
+    trend = pd.Series(index=df.index, dtype=bool)
+    for i in range(len(df)):
+        if pd.isna(atr.iloc[i]):
+            continue
+        if i == 0 or pd.isna(atr.iloc[i - 1]):
+            trend.iloc[i] = True
+            st.iloc[i] = lower.iloc[i]
+            continue
+        final_upper.iloc[i] = upper.iloc[i] if (upper.iloc[i] < final_upper.iloc[i-1] or prev_close.iloc[i] > final_upper.iloc[i-1]) else final_upper.iloc[i-1]
+        final_lower.iloc[i] = lower.iloc[i] if (lower.iloc[i] > final_lower.iloc[i-1] or prev_close.iloc[i] < final_lower.iloc[i-1]) else final_lower.iloc[i-1]
+        if st.iloc[i-1] == final_upper.iloc[i-1]:
+            trend.iloc[i] = df["close"].iloc[i] > final_upper.iloc[i]
+        else:
+            trend.iloc[i] = df["close"].iloc[i] >= final_lower.iloc[i]
+        st.iloc[i] = final_lower.iloc[i] if trend.iloc[i] else final_upper.iloc[i]
+    df["atr10"] = atr
+    df["supertrend"] = st
+    df["st_bull"] = trend.fillna(False)
+    return df
+
+
+def evaluate_morning_setup(frame: pd.DataFrame, now: datetime | None = None) -> dict:
+    now = now or datetime.now(IST)
+    now = now.astimezone(IST) if now.tzinfo else now.replace(tzinfo=IST)
+    if not (clock_time(9, 34, 50) <= now.time() <= clock_time(9, 50)):
+        raise ValueError("Morning Sniper runs only after the 09:30 candle has closed.")
+    df = _indicators(frame)
+    today = now.date()
+    day_rows = df[df.index.date == today]
+    if day_rows.empty:
+        raise ValueError("Dhan returned no current-session NIFTY 5-minute candles.")
+    # Dhan timestamps identify the candle opening time: 09:25 is the 09:25-09:30 candle.
+    candle = day_rows[day_rows.index.time <= clock_time(9, 25)].tail(1)
+    if candle.empty or candle.index[0].time() != clock_time(9, 25):
+        raise ValueError("The completed 09:25-09:30 NIFTY candle is missing; refusing a stale signal.")
+    row = candle.iloc[0]
+    if pd.isna(row[["ema21", "vwap", "vwma20", "supertrend", "atr10"]]).any():
+        raise ValueError("Indicator warm-up is incomplete.")
+    prior = df.loc[df.index < candle.index[0]].tail(20)
+    if len(prior) < 20:
+        raise ValueError("Not enough prior 5-minute candles for relative-volume confirmation.")
+    baseline = float(prior["volume"].median())
+    current_volume = float(row["volume"])
+    # NIFTY spot index volume may be absent from the broker feed. Never invent a volume value.
+    if baseline <= 0 or current_volume <= 0:
+        raise ValueError("NIFTY index volume is unavailable; volume confirmation cannot be verified.")
+    relative_volume = current_volume / baseline
+    body = abs(float(row["close"]) - float(row["open"]))
+    body_ok = body >= 0.25 * float(row["atr10"])
+    bullish = (
+        row["close"] > row["ema21"] and row["close"] > row["vwap"]
+        and row["close"] > row["vwma20"] and row["close"] > row["supertrend"]
+        and bool(row["st_bull"]) and row["close"] > row["open"]
+        and relative_volume >= 1.20 and body_ok
+    )
+    bearish = (
+        row["close"] < row["ema21"] and row["close"] < row["vwap"]
+        and row["close"] < row["vwma20"] and row["close"] < row["supertrend"]
+        and not bool(row["st_bull"]) and row["close"] < row["open"]
+        and relative_volume >= 1.20 and body_ok
+    )
+    if bullish == bearish:
+        return {"status": "NO_TRADE", "reason": "The 09:25-09:30 candle did not pass all trend, VWAP, VWMA, Supertrend and relative-volume checks."}
+    return {
+        "status": "SETUP", "bias": "CALL" if bullish else "PUT",
+        "spot": float(row["close"]), "candle_time": candle.index[0].isoformat(),
+        "ema21": float(row["ema21"]), "vwap": float(row["vwap"]),
+        "vwma20": float(row["vwma20"]), "supertrend": float(row["supertrend"]),
+        "volume": int(current_volume), "relative_volume": round(relative_volume, 2),
+        "atr10": float(row["atr10"]),
+    }
+
+
+def _best_nifty_option(client, bias: str, spot: float) -> dict | None:
+    expiries = client.option_expiries(NIFTY_SECURITY_ID, "IDX_I")
+    today = datetime.now(IST).date()
+    valid = sorted(x for x in expiries if datetime.strptime(x, "%Y-%m-%d").date() >= today)
+    if not valid:
+        raise ValueError("Dhan returned no valid NIFTY option expiry.")
+    # The nearest live expiry is used for this intraday-only setup, including expiry day.
+    chain = client.option_chain(NIFTY_SECURITY_ID, valid[0], "IDX_I")
+    data = chain.get("data", {}) if isinstance(chain, dict) else {}
+    oc = data.get("oc", {}) if isinstance(data, dict) else {}
+    if not isinstance(oc, dict):
+        raise ValueError("NIFTY option-chain response has no strike map.")
+    rows = []
+    wanted = "ce" if bias == "CALL" else "pe"
+    for strike_text, pair in oc.items():
+        try:
+            strike = float(strike_text)
+            leg = pair.get(wanted) if isinstance(pair, dict) else None
+            if not isinstance(leg, dict):
+                continue
+            delta = float((leg.get("greeks") or {}).get("delta", 0) or 0)
+            if bias == "CALL" and not (0.35 <= delta <= 0.70):
+                continue
+            if bias == "PUT" and not (-0.70 <= delta <= -0.35):
+                continue
+            rows.append({
+                "Type": bias, "Strike": strike, "Expiry": valid[0],
+                "Security ID": leg.get("security_id"), "Delta": delta,
+                "Distance": abs(strike - spot),
+                "LTP": float(leg.get("last_price", 0) or 0),
+                "Volume": int(leg.get("volume", 0) or 0),
+                "OI": int(leg.get("oi", 0) or 0),
+            })
+        except (TypeError, ValueError, OverflowError):
+            continue
+    rows = [r for r in rows if r["Security ID"] and r["LTP"] > 0 and r["Volume"] > 0 and r["OI"] > 0]
+    rows.sort(key=lambda r: (r["Distance"], -r["Volume"], -r["OI"]))
+    if not rows:
+        return None
+    # Validate up to the three nearest eligible strikes against timestamped NSE_FNO quote/depth.
+    checked = _refresh_candidates_from_marketfeed(client, rows[:3], now=datetime.now(IST), max_age_seconds=90)
+    checked = [r for r in checked if r["Spread %"] <= 8.0]
+    if not checked:
+        return None
+    checked.sort(key=lambda r: (r["Distance"], -r["Score"]))
+    return checked[0]
+
+
+def run_morning_sniper() -> dict:
+    now = datetime.now(IST)
+    result = {
+        "strategy": "MORNING_NIFTY_SNIPER",
+        "generated_at_ist": now.isoformat(),
+        "status": "DATA_ERROR",
+    }
+    try:
+        if not (clock_time(9, 35) <= now.time() <= clock_time(9, 50)):
+            result.update(status="OUTSIDE_WINDOW", reason="Expected scan window is 09:35-09:50 IST.")
+            return result
+        client = _client()
+        end = now.replace(tzinfo=None)
+        start = end - timedelta(days=7)
+        candles = client.intraday(
+            NIFTY_SECURITY_ID, "IDX_I", "INDEX", "5", start, end
+        )
+        setup = evaluate_morning_setup(candles, now)
+        if setup["status"] == "NO_TRADE":
+            result.update(status="NO_TRADE", reason=setup["reason"])
+            return result
+        contract = _best_nifty_option(client, setup["bias"], setup["spot"])
+        if not contract:
+            result.update(status="NO_TRADE", reason="No NIFTY option passed live quote, spread, depth, OI and volume checks.")
+            return result
+        result.update({
+            "status": "SIGNAL", "direction": setup["bias"],
+            "strike": contract["Strike"], "expiry": contract["Expiry"],
+            "option_ltp": contract["LTP"], "entry": contract["BUY (Ask)"],
+            "stop_loss": contract["SL"], "target_1": contract["Target 1"],
+            "target_2": contract["Target 2"], "spread_pct": contract["Spread %"],
+            "oi": contract["OI"], "option_volume": contract["Volume"],
+            "relative_volume": setup["relative_volume"], "spot": setup["spot"],
+            "candle_time": setup["candle_time"], "quote_age_seconds": contract["Quote Age (s)"],
+            "bid_qty": contract["Bid Qty"], "ask_qty": contract["Ask Qty"],
+        })
+    except Exception as exc:
+        result.update(status="DATA_ERROR", reason=f"{type(exc).__name__}: morning scanner could not validate market data.")
+    return result
+
+
+def main() -> int:
+    result = run_morning_sniper()
+    try:
+        result["notification"] = "SENT" if send_telegram_message(result) else "NOT_CONFIGURED"
+    except Exception as exc:
+        result["notification"] = "FAILED"
+        result["notification_error"] = type(exc).__name__
+    print(json.dumps(result, ensure_ascii=False, default=str))
+    return 0 if result.get("status") in {"SIGNAL", "NO_TRADE", "OUTSIDE_WINDOW"} else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
