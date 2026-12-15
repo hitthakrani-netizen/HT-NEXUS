@@ -18,6 +18,37 @@ class TelegramNotificationError(RuntimeError):
 
 def format_scan_message(result: dict[str, Any]) -> str:
     status = str(result.get("status", "UNKNOWN"))
+    if str(result.get("strategy", "")).upper() == "MORNING_NIFTY_SNIPER":
+        lines = [
+            "🌅 HT NEXUS — NIFTY MORNING SNIPER (5M)",
+            f"Status: {status}",
+            f"Time (IST): {result.get('generated_at_ist', 'N/A')}",
+        ]
+        if status == "SIGNAL":
+            lines.extend([
+                "",
+                f"Action: BUY NIFTY {result.get('strike')} {result.get('direction')}",
+                f"Expiry: {result.get('expiry')}",
+                f"Option LTP: {result.get('option_ltp')}",
+                f"Entry (Ask): {result.get('entry')}",
+                f"Stop Loss: {result.get('stop_loss')}",
+                f"Target 1: {result.get('target_1')}",
+                f"Target 2: {result.get('target_2')}",
+                f"NIFTY Spot: {result.get('spot')}",
+                f"Confirmation candle: {result.get('candle_time')}",
+                f"Relative volume: {result.get('relative_volume')}x",
+                f"OI: {result.get('oi')} | Option volume: {result.get('option_volume')}",
+                f"Spread: {result.get('spread_pct')}% | Quote age: {result.get('quote_age_seconds')}s",
+                "",
+                "Signal only — no order placed. Verify live price before acting.",
+            ])
+        elif status == "NO_TRADE":
+            lines.extend(["", result.get("reason", "No valid setup; no trade signal issued.")])
+        elif status == "DATA_ERROR":
+            lines.extend(["", result.get("reason", "Market-data validation failed; no signal issued.")])
+        elif status == "OUTSIDE_WINDOW":
+            lines.extend(["", result.get("reason", "Outside the Morning Sniper scan window.")])
+        return "\\n".join(lines)
     lines = [
         "🔔 HT NEXUS — BTST SCANNER",
         f"Status: {status}",
