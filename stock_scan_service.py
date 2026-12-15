@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 
 from nse_confirmation import confirm_stock_with_nse
+from order_flow import analyze_order_flow
 from strategy_engine import evaluate_symbol, diagnose_symbol, validate_btst_confirmation
 from tradingview_screener import confirm_with_tradingview
 
@@ -117,6 +118,20 @@ def scan_one_stock(
             else:
                 signal["pre_confirmation_rank"] = float(pre_signal.get("rank_score", 0))
                 signal["confirmation_candle_age_min"] = round(candle_age, 1)
+
+        if signal:
+            flow = analyze_order_flow(quote, signal["side"], now=_now_ist(now_provider))
+            signal["order_flow"] = flow
+            if flow.get("conflict"):
+                diagnostic["Status"] = "Rejected: strong opposing order-book pressure — " + flow.get("reason", "")
+                signal = None
+            else:
+                bonus = float(flow.get("score_bonus", 0) or 0)
+                signal["score"] = min(100.0, float(signal.get("score", 0)) + bonus)
+                signal["rank_score"] = min(100.0, float(signal.get("rank_score", 0)) + bonus)
+                signal["reasons"] += "; Dhan visible order-book: " + flow.get("reason", "unavailable")
+                if not flow.get("available"):
+                    signal["reasons"] += " (neutral; no bonus)"
 
         if signal:
             nse_check = confirm_stock_with_nse(nse_snapshot, symbol, signal["side"])
