@@ -72,3 +72,54 @@ def test_worker_summary_includes_contract_only_after_option_validation():
     assert summary["stock"] == "AAA"
     assert summary["option_type"] == "CALL"
     assert summary["strike"] == 100
+
+
+
+def test_incomplete_scan_never_promotes_candidate_to_signal():
+    signal = {
+        "symbol": "AAA", "side": "LONG", "entry": 100,
+        "stop_loss": 98, "target1": 102, "target2": 103,
+    }
+    contract = {
+        "Type": "CALL", "Strike": 100, "Expiry": "2026-12-31",
+        "LTP": 5.5, "BUY (Ask)": 5.6,
+    }
+    scan_result = SimpleNamespace(
+        coverage={"complete": False},
+        duration_seconds=12.5,
+        diagnostics=[],
+        phase="CONFIRMED",
+        strongest_signal=signal,
+        option_result={"best": contract},
+        option_error=None,
+    )
+    output = SimpleNamespace(result=scan_result, quote_count=200)
+
+    summary = scheduled_scan._public_summary(output)
+    assert summary["status"] == "INCOMPLETE_SCAN"
+    assert "stock" not in summary
+    assert "option_type" not in summary
+
+
+def test_main_sends_data_error_notification_without_exposing_exception_text(monkeypatch, capsys):
+    sent = []
+    monkeypatch.setattr(
+        scheduled_scan,
+        "run_btst_worker",
+        lambda: (_ for _ in ()).throw(RuntimeError("request failed with secret-token")),
+    )
+    monkeypatch.setattr(
+        scheduled_scan,
+        "send_telegram_message",
+        lambda result: sent.append(result.copy()) or True,
+    )
+
+    exit_code = scheduled_scan.main()
+    output = capsys.readouterr().out
+
+    assert exit_code == 1
+    assert len(sent) == 1
+    assert sent[0]["status"] == "DATA_ERROR"
+    assert sent[0]["notification"] if "notification" in sent[0] else True
+    assert "secret-token" not in output
+    assert "secret-token" not in sent[0]["error"]
