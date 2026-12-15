@@ -54,10 +54,16 @@ def _public_summary(output) -> dict:
         "nse_eq_quotes": output.quote_count,
         "diagnostic_count": len(result.diagnostics),
     }
-    if not result.coverage.get("complete"):
-        summary["status"] = "INCOMPLETE_SCAN"
     if result.phase == "OUTSIDE_WINDOW":
         summary["status"] = "OUTSIDE_WINDOW"
+        return summary
+
+    # An incomplete universe/quote scan must never be promoted to a trade signal.
+    coverage_complete = bool(result.coverage.get("complete"))
+    if not coverage_complete:
+        summary["status"] = "INCOMPLETE_SCAN"
+        return summary
+
     if result.strongest_signal and result.option_result and result.option_result.get("best"):
         signal = result.strongest_signal
         contract = result.option_result["best"]
@@ -116,23 +122,23 @@ def main() -> int:
     try:
         result = run_btst_worker()
     except Exception as exc:
-        # Exception messages are useful for diagnostics; never include tokens/PINs.
+        # Do not echo arbitrary exception text: third-party errors can contain
+        # request details or credentials. Keep the failure class only.
         result = {
             "generated_at_ist": datetime.now(IST).isoformat(),
             "strategy": "BTST",
             "status": "DATA_ERROR",
-            "error": f"{type(exc).__name__}: {str(exc)[:500]}",
+            "error": f"{type(exc).__name__}: scanner setup or market-data request failed.",
         }
-        print(json.dumps(result, ensure_ascii=False, default=str))
-        return 1
 
+    # Always attempt notification, including DATA_ERROR, so failures are visible.
     try:
         delivered = send_telegram_message(result)
         result["notification"] = "SENT" if delivered else "NOT_CONFIGURED"
-    except TelegramNotificationError as exc:
-        # Notification failure must not hide or rewrite the underlying scan result.
+    except Exception as exc:
+        # Notification failure must not hide the scan result or expose credentials.
         result["notification"] = "FAILED"
-        result["notification_error"] = str(exc)
+        result["notification_error"] = type(exc).__name__
 
     print(json.dumps(result, ensure_ascii=False, default=str))
     return 0 if result.get("status") in {"SIGNAL", "NO_TRADE", "INCOMPLETE_SCAN", "OUTSIDE_WINDOW"} else 1
