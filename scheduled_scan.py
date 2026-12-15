@@ -54,6 +54,28 @@ def _public_summary(output) -> dict:
         "nse_eq_quotes": output.quote_count,
         "diagnostic_count": len(result.diagnostics),
     }
+    # Preserve only safe identifiers and exception classes for failed stocks.
+    # Never forward raw provider exception text: it may contain request details.
+    failures = []
+    for row in result.diagnostics:
+        if not isinstance(row, dict):
+            continue
+        status = str(row.get("Status", ""))
+        if status.startswith("SCAN ERROR:"):
+            detail = status[len("SCAN ERROR:"):].strip()
+            error_type = detail.split(":", 1)[0].strip().split()[0] if detail else "UnknownError"
+            failures.append({
+                "stock": str(row.get("Stock", "UNKNOWN"))[:32],
+                "error_type": error_type[:64],
+            })
+        elif status.startswith(("Dhan rejected", "Dhan HTTP", "Dhan API", "Network error", "Data/API error:")):
+            failures.append({
+                "stock": str(row.get("Stock", "UNKNOWN"))[:32],
+                "error_type": "MarketDataError",
+            })
+    if failures:
+        summary["scan_failures"] = failures[:30]
+        summary["scan_failures_truncated"] = len(failures) > 30
     if result.phase == "OUTSIDE_WINDOW":
         summary["status"] = "OUTSIDE_WINDOW"
         return summary
