@@ -30,7 +30,7 @@ jobs:
       - name: Install dependencies
         run: python -m pip install --upgrade pip && pip install -r requirements.txt
 
-      - name: Wait until BTST scan window (15:16 IST)
+      - name: Wait until BTST scan start (15:18 IST)
         run: |
           python - <<'PY'
           from datetime import datetime
@@ -39,10 +39,10 @@ jobs:
 
           tz = ZoneInfo("Asia/Kolkata")
           now = datetime.now(tz)
-          target = now.replace(hour=15, minute=16, second=0, microsecond=0)
+          target = now.replace(hour=15, minute=18, second=0, microsecond=0)
           wait_seconds = max(0, int((target - now).total_seconds()))
           print(f"Current IST: {now.isoformat()}")
-          print(f"Target scan time: {target.isoformat()}")
+          print(f"Target scan start: {target.isoformat()}")
           print(f"Waiting {wait_seconds} seconds before scanning.")
           if wait_seconds:
               sleep(wait_seconds)
