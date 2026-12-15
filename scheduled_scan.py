@@ -80,10 +80,42 @@ def _public_summary(output) -> dict:
         summary["status"] = "OUTSIDE_WINDOW"
         return summary
 
-    # An incomplete universe/quote scan must never be promoted to a trade signal.
+    # An incomplete scan remains non-tradable, but may show the strongest
+    # fully assessed stock from the successful subset as a PROVISIONAL candidate.
     coverage_complete = bool(result.coverage.get("complete"))
     if not coverage_complete:
         summary["status"] = "INCOMPLETE_SCAN"
+        signal = getattr(result, "provisional_signal", None)
+        option_result = getattr(result, "provisional_option_result", None)
+        contract = option_result.get("best") if isinstance(option_result, dict) else None
+        if isinstance(signal, dict):
+            summary.update({
+                "provisional_stock": signal.get("symbol"),
+                "provisional_direction": signal.get("side"),
+                "provisional_rank_score": signal.get("rank_score"),
+                "provisional_setup_score": signal.get("score"),
+                "provisional_entry": signal.get("entry"),
+                "provisional_stop_loss": signal.get("stop_loss"),
+                "provisional_target_1": signal.get("target1"),
+                "provisional_target_2": signal.get("target2"),
+                "provisional_reasons": signal.get("reasons"),
+            })
+        if isinstance(contract, dict):
+            summary.update({
+                "provisional_option_type": contract.get("Type"),
+                "provisional_strike": contract.get("Strike"),
+                "provisional_expiry": contract.get("Expiry"),
+                "provisional_option_ltp": contract.get("LTP"),
+                "provisional_option_buy_ask": contract.get("BUY (Ask)"),
+                "provisional_option_stop_loss": contract.get("SL"),
+                "provisional_option_target_1": contract.get("Target 1"),
+                "provisional_option_target_2": contract.get("Target 2"),
+                "provisional_option_spread_pct": contract.get("Spread %"),
+                "provisional_option_oi": contract.get("OI"),
+                "provisional_option_volume": contract.get("Volume"),
+            })
+        elif signal and getattr(result, "provisional_option_error", None):
+            summary["provisional_option_validation"] = "FAILED"
         return summary
 
     if result.strongest_signal and result.option_result and result.option_result.get("best"):
