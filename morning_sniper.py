@@ -257,6 +257,11 @@ def run_morning_sniper() -> dict:
         future_payload = client.quote([future_id], "NSE_FNO")
         future_segment = (future_payload.get("data") or {}).get("NSE_FNO", {})
         future_quote = future_segment.get(str(future_id), {}) if isinstance(future_segment, dict) else {}
+        future_ohlc = future_quote.get("ohlc") if isinstance(future_quote, dict) else {}
+        previous_close = float((future_ohlc or {}).get("close", 0) or 0)
+        future_ltp = float(future_quote.get("last_price", 0) or 0) if isinstance(future_quote, dict) else 0.0
+        if previous_close > 0 and future_ltp > 0:
+            future_quote["net_change_pct"] = (future_ltp / previous_close - 1.0) * 100.0
         order_flow = analyze_order_flow(
             future_quote, "LONG" if setup["bias"] == "CALL" else "SHORT",
             now=now, max_age_seconds=90,
