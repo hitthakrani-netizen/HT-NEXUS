@@ -2,8 +2,8 @@ name: Scheduled BTST Stock Scan
 
 on:
   schedule:
-    # 09:46 UTC = 15:16 IST, Monday-Friday. GitHub may delay scheduled runs.
-    - cron: "46 9 * * 1-5"
+    # 09:30 UTC = 15:00 IST, Monday-Friday. GitHub may delay scheduled runs.
+    - cron: "30 9 * * 1-5"
   workflow_dispatch:
 
 permissions:
@@ -16,7 +16,7 @@ concurrency:
 jobs:
   btst-scan:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -29,6 +29,24 @@ jobs:
 
       - name: Install dependencies
         run: python -m pip install --upgrade pip && pip install -r requirements.txt
+
+      - name: Wait until BTST scan window (15:16 IST)
+        run: |
+          python - <<'PY'
+          from datetime import datetime
+          from time import sleep
+          from zoneinfo import ZoneInfo
+
+          tz = ZoneInfo("Asia/Kolkata")
+          now = datetime.now(tz)
+          target = now.replace(hour=15, minute=16, second=0, microsecond=0)
+          wait_seconds = max(0, int((target - now).total_seconds()))
+          print(f"Current IST: {now.isoformat()}")
+          print(f"Target scan time: {target.isoformat()}")
+          print(f"Waiting {wait_seconds} seconds before scanning.")
+          if wait_seconds:
+              sleep(wait_seconds)
+          PY
 
       - name: Run read-only BTST scanner
         id: scan
