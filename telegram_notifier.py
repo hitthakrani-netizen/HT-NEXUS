@@ -44,7 +44,26 @@ def format_scan_message(result: dict[str, Any]) -> str:
     elif status == "NO_TRADE":
         lines.extend(["", "No stock option setup passed all validation checks."])
     elif status == "INCOMPLETE_SCAN":
-        lines.extend(["", "Scan incomplete. No trade signal is being issued."])
+        lines.extend(["", "Scan incomplete. No FINAL trade signal is being issued."])
+        provisional = result.get("provisional_stock")
+        if provisional:
+            lines.extend([
+                "",
+                "⚠️ PROVISIONAL CANDIDATE — NOT A FINAL TRADE SIGNAL",
+                f"Stock: {provisional}",
+                f"Direction: {result.get('provisional_direction', 'N/A')}",
+                f"Rank / setup score: {result.get('provisional_rank_score', 'N/A')} / {result.get('provisional_setup_score', 'N/A')}",
+                f"Stock entry / SL: {result.get('provisional_entry', 'N/A')} / {result.get('provisional_stop_loss', 'N/A')}",
+                f"Stock targets: {result.get('provisional_target_1', 'N/A')} / {result.get('provisional_target_2', 'N/A')}",
+            ])
+            if result.get("provisional_option_type"):
+                lines.extend([
+                    f"Option: {result.get('provisional_option_type')} {result.get('provisional_strike')} | Expiry: {result.get('provisional_expiry')}",
+                    f"Option LTP / Ask: {result.get('provisional_option_ltp')} / {result.get('provisional_option_buy_ask')}",
+                    f"Option SL / T1 / T2: {result.get('provisional_option_stop_loss')} / {result.get('provisional_option_target_1')} / {result.get('provisional_option_target_2')}",
+                    f"OI: {result.get('provisional_option_oi')} | Volume: {result.get('provisional_option_volume')} | Spread: {result.get('provisional_option_spread_pct')}%",
+                ])
+            lines.append("Do not treat this as a confirmed trade: failed stocks were not ranked.")
         coverage = result.get("scan_coverage", {})
         if coverage:
             lines.append(
