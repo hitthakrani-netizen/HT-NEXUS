@@ -1,0 +1,70 @@
+name: Scheduled NIFTY Morning Sniper
+
+on:
+  schedule:
+    # 04:00 UTC = 09:30 IST. GitHub scheduled runs may start late.
+    - cron: "0 4 * * 1-5"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ht-nexus-nifty-morning-sniper
+  cancel-in-progress: false
+
+jobs:
+  morning-sniper:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install dependencies
+        run: python -m pip install --upgrade pip && pip install -r requirements.txt
+
+      - name: Wait until 09:35 IST after the 09:25-09:30 candle closes
+        run: |
+          python - <<'PY'
+          from datetime import datetime
+          from time import sleep
+          from zoneinfo import ZoneInfo
+
+          tz = ZoneInfo("Asia/Kolkata")
+          now = datetime.now(tz)
+          target = now.replace(hour=9, minute=35, second=0, microsecond=0)
+          wait_seconds = max(0, int((target - now).total_seconds()))
+          print(f"Current IST: {now.isoformat()}")
+          print(f"Target scan time: {target.isoformat()}")
+          print(f"Waiting {wait_seconds} seconds.")
+          if wait_seconds:
+              sleep(wait_seconds)
+          PY
+
+      - name: Run read-only NIFTY Morning Sniper
+        env:
+          DHAN_CLIENT_ID: ${{ secrets.DHAN_CLIENT_ID }}
+          DHAN_PIN: ${{ secrets.DHAN_PIN }}
+          DHAN_TOTP_SECRET: ${{ secrets.DHAN_TOTP_SECRET }}
+          DHAN_ACCESS_TOKEN: ${{ secrets.DHAN_ACCESS_TOKEN }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          set -o pipefail
+          python morning_sniper.py | tee morning-sniper-result.json
+
+      - name: Preserve morning scan result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nifty-morning-sniper-${{ github.run_id }}
+          path: morning-sniper-result.json
+          if-no-files-found: ignore
+          retention-days: 14
