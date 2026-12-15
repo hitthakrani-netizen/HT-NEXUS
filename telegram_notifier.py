@@ -16,6 +16,22 @@ class TelegramNotificationError(RuntimeError):
     """Raised when Telegram rejects or cannot deliver a notification."""
 
 
+def _order_flow_lines(result: dict[str, Any]) -> list[str]:
+    flow = result.get("order_flow")
+    if not isinstance(flow, dict):
+        return []
+    if not flow.get("available"):
+        return [f"Order flow: UNAVAILABLE / NEUTRAL — {flow.get('reason', 'No usable depth snapshot')}"]
+    status = "ALIGNED" if flow.get("aligned") else "OPPOSING" if flow.get("conflict") else "MIXED"
+    return [
+        f"Order flow: {status}",
+        f"5-level imbalance: {flow.get('depth_imbalance')} | Bid qty: {flow.get('bid_qty_5')} | Ask qty: {flow.get('ask_qty_5')}",
+        f"Depth spread: {flow.get('spread_pct')}% | Price change: {flow.get('price_change_pct')}%",
+        f"Visible wall: {flow.get('wall_side')} ({flow.get('wall_concentration')}) | Quote age: {flow.get('quote_age_seconds')}s",
+        "Visible order-book snapshot only; not proof of institutional orders.",
+    ]
+
+
 def format_scan_message(result: dict[str, Any]) -> str:
     status = str(result.get("status", "UNKNOWN"))
     if str(result.get("strategy", "")).upper() == "MORNING_NIFTY_SNIPER":
@@ -39,6 +55,9 @@ def format_scan_message(result: dict[str, Any]) -> str:
                 f"Relative volume: {result.get('relative_volume')}x",
                 f"OI: {result.get('oi')} | Option volume: {result.get('option_volume')}",
                 f"Spread: {result.get('spread_pct')}% | Quote age: {result.get('quote_age_seconds')}s",
+            ])
+            lines.extend(_order_flow_lines(result))
+            lines.extend([
                 "",
                 "Signal only — no order placed. Verify live price before acting.",
             ])
@@ -69,6 +88,9 @@ def format_scan_message(result: dict[str, Any]) -> str:
             f"Target 2: {result.get('option_target_2', 'N/A')}",
             f"OI: {result.get('option_oi', 'N/A')} | Volume: {result.get('option_volume', 'N/A')}",
             f"Spread: {result.get('option_spread_pct', 'N/A')}%",
+        ])
+        lines.extend(_order_flow_lines(result))
+        lines.extend([
             "",
             "Signal only — no orders placed. Verify prices before acting.",
         ])
