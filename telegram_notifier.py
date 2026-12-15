@@ -48,7 +48,7 @@ def format_scan_message(result: dict[str, Any]) -> str:
             lines.extend(["", result.get("reason", "Market-data validation failed; no signal issued.")])
         elif status == "OUTSIDE_WINDOW":
             lines.extend(["", result.get("reason", "Outside the Morning Sniper scan window.")])
-        return "\\n".join(lines)
+        return "\n".join(lines)
     lines = [
         "🔔 HT NEXUS — BTST SCANNER",
         f"Status: {status}",
