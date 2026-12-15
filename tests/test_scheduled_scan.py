@@ -122,3 +122,24 @@ def test_main_sends_data_error_notification_without_exposing_exception_text(monk
     assert sent[0]["status"] == "DATA_ERROR"
     assert "secret-token" not in output
     assert "secret-token" not in sent[0]["error"]
+
+
+def test_worker_summary_reports_failed_symbols_without_raw_exception_text():
+    scan_result = SimpleNamespace(
+        coverage={"complete": False, "expected": 2, "processed": 2, "failed": 1},
+        duration_seconds=12.5,
+        diagnostics=[
+            {"Stock": "AAA", "Status": "SCAN ERROR: RuntimeError: token=super-secret"},
+            {"Stock": "BBB", "Status": "Data OK"},
+        ],
+        phase="NORMAL",
+        strongest_signal=None,
+        option_result=None,
+        option_error=None,
+    )
+    output = SimpleNamespace(result=scan_result, quote_count=2)
+
+    summary = scheduled_scan._public_summary(output)
+    assert summary["status"] == "INCOMPLETE_SCAN"
+    assert summary["scan_failures"] == [{"stock": "AAA", "error_type": "RuntimeError"}]
+    assert "super-secret" not in str(summary)
