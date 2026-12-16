@@ -259,8 +259,8 @@ def run_morning_sniper(client_override=None) -> dict:
         "status": "DATA_ERROR",
     }
     try:
-        if not (clock_time(9, 35) <= now.time() <= clock_time(9, 50)):
-            result.update(status="OUTSIDE_WINDOW", reason="Expected scan window is 09:35-09:50 IST.")
+        if not (clock_time(9, 15) <= now.time() <= clock_time(9, 45)):
+            result.update(status="OUTSIDE_WINDOW", reason="Expected scan window is 09:15-09:45 IST.")
             return result
         client = client_override if client_override is not None else _client()
         end = now.replace(tzinfo=None)
