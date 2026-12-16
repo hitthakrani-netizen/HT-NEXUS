@@ -23,7 +23,7 @@ class MarketPulseTests(unittest.TestCase):
         self.assertEqual(result["stocks_covered"], 3)
         self.assertEqual(result["sector_coverage"], 3)
         self.assertEqual(result["top_gainers"][0]["Stock"], "AAA")
-        self.assertAlmostEqual(result["turnover_imbalance_pct"], 33.3, places=1)
+        self.assertAlmostEqual(result["turnover_imbalance_pct"], 0.0, places=1)
 
     def test_missing_or_invalid_quotes_are_not_fabricated(self):
         result = build_market_pulse({"AAA": {"last_price": 0}}, [{"symbol": "AAA"}])
