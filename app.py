@@ -475,10 +475,10 @@ if "stock_signals" in st.session_state and st.session_state.get("stock_signals_s
 st.divider()
 st.subheader("🐋 HT NEXUS — BIG PLAYER RADAR")
 st.caption("Separate read-only market-depth dashboard. It does not change or call the NIFTY Morning Sniper or BTST/SWING signal engines.")
-st.info("Live view uses Dhan NSE_EQ quote + five-level market depth snapshots. Auto-refresh runs every 8 seconds only while this page is open and the NSE market is open. Large visible quantity is liquidity, not proof of FII identity or an executed block trade.")
-radar_auto = st.toggle("Enable live auto-refresh (8 seconds)", value=True, key="radar_auto_refresh")
+st.info("Live view uses Dhan NSE_EQ quote + five-level market depth snapshots. Auto-refresh runs every 5 seconds only while this page is open and the NSE market is open. Large visible quantity is liquidity, not proof of FII identity or an executed block trade.")
+radar_auto = st.toggle("Enable live auto-refresh (5 seconds)", value=True, key="radar_auto_refresh")
 
-@st.fragment(run_every="8s")
+@st.fragment(run_every="5s")
 def _render_big_player_radar():
     now = datetime.now(IST)
     market_open = (now.weekday() < 5 and
