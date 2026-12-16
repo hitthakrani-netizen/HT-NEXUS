@@ -2,8 +2,8 @@ name: Scheduled NIFTY Morning Sniper
 
 on:
   schedule:
-    # 03:45 UTC = 09:15 IST. Start early to provide a 20-minute buffer for scheduler delays; worker waits for 09:35 IST.
-    - cron: "45 3 * * 1-5"
+    # 03:47 UTC = 09:17 IST. Offset from common busy cron minutes; worker waits for 09:35 IST.
+    - cron: "47 3 * * 1-5"
   workflow_dispatch:
 
 permissions:
@@ -60,7 +60,7 @@ jobs:
           set -o pipefail
           python morning_sniper.py | tee morning-sniper-result.json
 
-      - name: Preserve morning scan result
+      - name: Preserve scan result
         if: always()
         uses: actions/upload-artifact@v4
         with:
