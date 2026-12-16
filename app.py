@@ -98,38 +98,50 @@ h1 { font-size:1.55rem !important; } h2 { font-size:1.25rem !important; } h3 { f
 .ht-stock-tile.down { background:linear-gradient(145deg,rgba(255,90,120,.2),rgba(30,18,35,.98)) !important; }
 .ht-glow-line { background:linear-gradient(90deg,#9bd6ff,#398bd1,transparent) !important; }
 
- /* LIGHT SKY-BLUE READABLE THEME — high contrast on mobile */
- :root { color-scheme: light !important; }
- [data-testid="stAppViewContainer"] { background:linear-gradient(180deg,#f4f9ff 0%,#e8f3ff 55%,#dfedfb 100%) !important; color:#18324b !important; }
- [data-testid="stApp"], [data-testid="stMain"], .main, .block-container { color:#18324b !important; }
+ /* MID-TONE BLUE THEME — balanced between dark and pale */
+ :root { color-scheme: dark !important; }
+ [data-testid="stAppViewContainer"] {
+   background:linear-gradient(145deg,#365a7d 0%,#426b90 52%,#355b7d 100%) !important;
+   color:#f2f7fc !important;
+ }
+ [data-testid="stApp"], [data-testid="stMain"], .main, .block-container { color:#f2f7fc !important; }
  [data-testid="stMarkdownContainer"], [data-testid="stMarkdownContainer"] p,
  [data-testid="stMarkdownContainer"] li, [data-testid="stMarkdownContainer"] label,
  [data-testid="stWidgetLabel"], [data-testid="stRadio"] label,
  [data-testid="stCheckbox"] label, [data-testid="stSelectbox"] label,
- [data-testid="stTextInput"] label, [data-testid="stNumberInput"] label { color:#18324b !important; }
- [data-testid="stCaptionContainer"], .stCaption, small { color:#526d86 !important; }
+ [data-testid="stTextInput"] label, [data-testid="stNumberInput"] label { color:#f2f7fc !important; }
+ [data-testid="stCaptionContainer"], .stCaption, small { color:#d2e2f0 !important; }
  [data-testid="stMetric"], [data-testid="stExpander"], div[data-testid="stForm"],
  [data-testid="stDataFrame"], [data-testid="stTable"] {
-   background:#ffffff !important; color:#18324b !important; border:1px solid #c6def3 !important;
-   box-shadow:0 4px 16px rgba(35,91,140,.07) !important;
+   background:#527697 !important; color:#f7fbff !important;
+   border:1px solid rgba(210,232,250,.35) !important;
+   box-shadow:0 4px 16px rgba(13,35,57,.14) !important;
  }
- [data-testid="stSidebar"] { background:#e3f1ff !important; border-right:1px solid #c1dbf2 !important; }
+ [data-testid="stSidebar"] { background:#345775 !important; border-right:1px solid #789ab8 !important; }
  [data-testid="stTextInput"] input, [data-testid="stNumberInput"] input,
  [data-testid="stSelectbox"] div[data-baseweb="select"] > div, [data-testid="stDateInput"] input {
-   background:#ffffff !important; color:#18324b !important; border-color:#a9c9e6 !important;
+   background:#6889a7 !important; color:#ffffff !important; border-color:#a9c5dc !important;
  }
  [data-testid="stMetricLabel"], [data-testid="stMetricValue"], [data-testid="stMetricDelta"],
- [data-testid="stDataFrame"] * { color:#18324b !important; }
- .ht-radar-shell { background:linear-gradient(145deg,#d9edff,#c7e3fb 58%,#b8daf6) !important; border:1px solid #a8cfee !important; box-shadow:0 5px 18px rgba(35,91,140,.10) !important; }
- .ht-radar-kicker { color:#17649a !important; }
- .ht-radar-title, .ht-stock-name, .ht-stock-price { color:#173a58 !important; }
- .ht-radar-sub, .ht-stock-depth { color:#466985 !important; }
- .ht-stock-tile { background:linear-gradient(145deg,#f4fbff,#d8edff) !important; border-color:#9dc9eb !important; box-shadow:0 3px 12px rgba(35,91,140,.08) !important; }
- .ht-stock-tile.down { background:linear-gradient(145deg,#fff2f4,#ffe0e7) !important; }
- .ht-stock-tile.flat { background:linear-gradient(145deg,#f4f8fc,#e4edf5) !important; }
- .ht-stock-change { color:#087b55 !important; }
- .down .ht-stock-change { color:#c33150 !important; }
-</style>
+ [data-testid="stDataFrame"] * { color:#f7fbff !important; }
+ .ht-radar-shell {
+   background:linear-gradient(145deg,#456b8d,#527b9e 58%,#3e6688) !important;
+   border:1px solid rgba(190,220,244,.48) !important;
+   box-shadow:0 5px 18px rgba(13,35,57,.16) !important;
+ }
+ .ht-radar-kicker { color:#bce4ff !important; }
+ .ht-radar-title, .ht-stock-name, .ht-stock-price { color:#f7fbff !important; }
+ .ht-radar-sub, .ht-stock-depth { color:#d5e6f4 !important; }
+ .ht-stock-tile {
+   background:linear-gradient(145deg,#6689a8,#4c7192) !important;
+   border-color:rgba(205,230,249,.48) !important;
+   box-shadow:0 3px 12px rgba(13,35,57,.12) !important;
+ }
+ .ht-stock-tile.down { background:linear-gradient(145deg,#865f75,#694b65) !important; }
+ .ht-stock-tile.flat { background:linear-gradient(145deg,#6b8297,#526d86) !important; }
+ .ht-stock-change { color:#9ff0c5 !important; }
+ .down .ht-stock-change { color:#ffd0dc !important; }
+ </style>
 """, unsafe_allow_html=True)
 st.markdown("""<div style="padding:22px 18px;border-radius:22px;background:linear-gradient(130deg,#101d38,#18527a,#07858a);color:white;margin:4px 0 18px"><div style="font-size:.72rem;letter-spacing:.16em;font-weight:800">DHAN LIVE DATA • TECHNICAL SCANNER</div><div style="font-size:2rem;font-weight:900;margin-top:5px">⚡ HT NEXUS</div><div style="font-size:.9rem">STOCK BTST · SWING · LIVE MARKET DATA</div><div style="margin-top:12px;font-size:.75rem;font-weight:750">LIVE DATA　•　TWO TARGETS + SL　•　READ-ONLY SIGNALS</div></div>""",unsafe_allow_html=True)
 
