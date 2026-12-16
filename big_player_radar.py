@@ -33,12 +33,14 @@ def parse_market_depth(response: dict, universe: list[dict]) -> pd.DataFrame:
         asks = depth.get("sell") or depth.get("asks") or []
         bid_qty = sum(_number(x.get("quantity", x.get("qty", 0))) for x in bids if isinstance(x, dict))
         ask_qty = sum(_number(x.get("quantity", x.get("qty", 0))) for x in asks if isinstance(x, dict))
+        # Dhan v2 uses buy_quantity/sell_quantity and nests close under ohlc.
         if not bid_qty:
-            bid_qty = _number(quote.get("total_buy_qty", quote.get("total_buy_quantity", 0)))
+            bid_qty = _number(quote.get("buy_quantity", quote.get("total_buy_qty", quote.get("total_buy_quantity", 0))))
         if not ask_qty:
-            ask_qty = _number(quote.get("total_sell_qty", quote.get("total_sell_quantity", 0)))
+            ask_qty = _number(quote.get("sell_quantity", quote.get("total_sell_qty", quote.get("total_sell_quantity", 0))))
         ltp = _number(quote.get("last_price", quote.get("ltp", 0)))
-        close = _number(quote.get("close", quote.get("previous_close", 0)))
+        ohlc = quote.get("ohlc") if isinstance(quote.get("ohlc"), dict) else {}
+        close = _number(ohlc.get("close", quote.get("close", quote.get("previous_close", 0))))
         volume = _number(quote.get("volume", 0))
         total = bid_qty + ask_qty
         imbalance = ((bid_qty - ask_qty) / total * 100.0) if total else 0.0
