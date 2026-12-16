@@ -16,8 +16,8 @@ def validate_btst_confirmation(pre_signal, confirmation_signal, candle_age_min, 
     """Validate BTST's two-stage same-stock confirmation and report every blocker.
 
     The final-stage quality floor deliberately reuses MIN_QUALITY_SCORE from
-    evaluate_symbol. A separate hard-coded 85-point gate here would silently
-    override the documented 80-point weighted-confluence threshold.
+    evaluate_symbol. A separate hard-coded higher gate here would silently override the
+    shared 70-point weighted-confluence threshold.
     """
     if not isinstance(pre_signal, dict):
         return False, "3:00–3:14 shortlist did not qualify."
@@ -78,7 +78,7 @@ def _score_confirmation_checks(checks: dict) -> tuple[dict, float, int, bool]:
 
     The daily EMA/RSI direction and intraday EMA trend remain mandatory in
     evaluate_symbol. A candidate then needs at least four of six confirmations,
-    a score of 80/100, at least one volume/breakout anchor, and at least one
+    a score of 70/100, at least one volume/breakout anchor, and at least one
     momentum/VWAP confirmation. This preserves strong multi-factor evidence
     while avoiding the previous accidental requirement that all six pass.
     """
