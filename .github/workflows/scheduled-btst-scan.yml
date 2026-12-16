@@ -2,8 +2,8 @@ name: Scheduled BTST Stock Scan
 
 on:
   schedule:
-    # 09:17 UTC = 14:47 IST, Monday-Friday. Offset from common busy cron minutes; worker waits for 15:20 IST.
-    - cron: "17 9 * * 1-5"
+    # 09:47 UTC = 15:17 IST. Short buffer; scan starts at 15:20 IST.
+    - cron: "47 9 * * 1-5"
   workflow_dispatch:
   push:
     paths:
