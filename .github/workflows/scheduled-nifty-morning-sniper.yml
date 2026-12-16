@@ -2,8 +2,8 @@ name: Scheduled NIFTY Morning Sniper
 
 on:
   schedule:
-    # 04:00 UTC = 09:30 IST. GitHub scheduled runs may start late.
-    - cron: "0 4 * * 1-5"
+    # 03:45 UTC = 09:15 IST. Start early to provide a 20-minute buffer for scheduler delays; worker waits for 09:35 IST.
+    - cron: "45 3 * * 1-5"
   workflow_dispatch:
 
 permissions:
@@ -16,7 +16,7 @@ concurrency:
 jobs:
   morning-sniper:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@v4
