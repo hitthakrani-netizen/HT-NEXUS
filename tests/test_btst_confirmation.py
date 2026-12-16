@@ -13,14 +13,14 @@ def test_btst_accepts_documented_quality_floor_with_fresh_same_direction_confirm
     passed, reason = validate_btst_confirmation(pre, final, candle_age_min=2.0, interval_minutes=1)
     assert passed is True
     assert "same direction" in reason
-    assert "score 80.0/80.0+" in reason
+    assert "score 70.0/70.0+" in reason
 
 
 def test_btst_rejects_score_below_shared_strategy_floor():
     pre, final = _signals(score=MIN_QUALITY_SCORE - 1)
     passed, reason = validate_btst_confirmation(pre, final, candle_age_min=2.0, interval_minutes=1)
     assert passed is False
-    assert "below 80.0" in reason
+    assert "below 70.0" in reason
 
 
 def test_btst_rejects_direction_change_between_phases():
@@ -31,10 +31,10 @@ def test_btst_rejects_direction_change_between_phases():
 
 
 def test_btst_rejects_rank_collapse_beyond_allowed_tolerance():
-    pre, final = _signals(pre_rank=90, final_rank=74)
+    pre, final = _signals(pre_rank=90, final_rank=64)
     passed, reason = validate_btst_confirmation(pre, final, candle_age_min=2.0, interval_minutes=1)
     assert passed is False
-    assert "rank fell more than 15" in reason
+    assert "rank fell more than 25" in reason
 
 
 def test_btst_rejects_stale_or_not_yet_closed_confirmation_candles():
