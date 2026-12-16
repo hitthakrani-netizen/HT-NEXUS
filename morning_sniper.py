@@ -203,6 +203,93 @@ def evaluate_morning_setup(frame: pd.DataFrame, now: datetime | None = None) -> 
     }
 
 
+
+def run_nifty_morning_backtest(client, lookback_days: int = 30) -> dict:
+    """Replay the morning NIFTY spot setup on historical sessions.
+
+    This is an index-points proxy, not an options-premium backtest: historical
+    option-chain bid/ask, IV and contract liquidity are not replayed.
+    """
+    days = int(lookback_days)
+    if days not in {30, 60, 90}:
+        raise ValueError("NIFTY backtest lookback must be 30, 60 or 90 calendar days.")
+    end = datetime.now(IST).replace(tzinfo=None)
+    start = end - timedelta(days=days)
+    candles = client.intraday(
+        NIFTY_SECURITY_ID, "IDX_I", "INDEX", "5", start, end
+    )
+    candles = _attach_futures_volume(client, candles, end, start)
+    if candles is None or candles.empty:
+        raise ValueError("Dhan returned no historical NIFTY 5-minute candles.")
+
+    df = _indicators(candles)
+    sessions = sorted(set(df.index.date))
+    trades = []
+    for session in sessions:
+        session_rows = df[df.index.date == session]
+        if session_rows.empty:
+            continue
+        decision_time = datetime.combine(session, clock_time(9, 35), tzinfo=IST)
+        try:
+            setup = evaluate_morning_setup(df, decision_time)
+        except Exception:
+            continue
+        if setup.get("status") != "SETUP":
+            continue
+        signal_stamp = pd.Timestamp(setup["candle_time"])
+        if signal_stamp.tzinfo is None:
+            signal_stamp = signal_stamp.tz_localize(IST)
+        else:
+            signal_stamp = signal_stamp.tz_convert(IST)
+        signal_row = df.loc[signal_stamp]
+        entry = float(signal_row["close"])
+        atr = float(signal_row["atr10"])
+        if entry <= 0 or atr <= 0:
+            continue
+        side = "LONG" if setup["bias"] == "CALL" else "SHORT"
+        stop = entry - 1.5 * atr if side == "LONG" else entry + 1.5 * atr
+        target = entry + 2.0 * atr if side == "LONG" else entry - 2.0 * atr
+        remaining = session_rows.loc[session_rows.index > signal_stamp]
+        if remaining.empty:
+            continue
+        exit_price = float(remaining.iloc[-1]["close"])
+        exit_time = remaining.index[-1]
+        reason = "SESSION CLOSE"
+        for stamp, bar in remaining.iterrows():
+            stop_hit = float(bar["low"]) <= stop if side == "LONG" else float(bar["high"]) >= stop
+            target_hit = float(bar["high"]) >= target if side == "LONG" else float(bar["low"]) <= target
+            if stop_hit:
+                exit_price, exit_time, reason = stop, stamp, "STOP (stop-first)"
+                break
+            if target_hit:
+                exit_price, exit_time, reason = target, stamp, "TARGET"
+                break
+        points = exit_price - entry if side == "LONG" else entry - exit_price
+        trades.append({
+            "date": str(session), "signal": setup["bias"], "entry_time": signal_stamp,
+            "exit_time": exit_time, "entry_spot": entry, "exit_spot": exit_price,
+            "stop_spot": stop, "target_spot": target, "points": points,
+            "return_pct": points / entry * 100,
+            "result": "WIN" if points > 0 else "LOSS" if points < 0 else "FLAT",
+            "exit_reason": reason,
+        })
+
+    trade_df = pd.DataFrame(trades)
+    total = len(trade_df)
+    wins = int((trade_df["points"] > 0).sum()) if total else 0
+    return {
+        "summary": {
+            "lookback_days": days, "sessions_with_setups": total,
+            "win_rate_pct": round(wins / total * 100, 2) if total else 0.0,
+            "total_points": round(float(trade_df["points"].sum()), 2) if total else 0.0,
+            "average_points": round(float(trade_df["points"].mean()), 2) if total else 0.0,
+            "note": "NIFTY spot/index-points simulation only. Historical option premium, IV, bid/ask spread, brokerage and taxes are not included."
+        },
+        "trades": trade_df,
+        "candles": len(candles),
+    }
+
+
 def _best_nifty_option(client, bias: str, spot: float) -> dict | None:
     expiries = client.option_expiries(NIFTY_SECURITY_ID, "IDX_I")
     today = datetime.now(IST).date()
