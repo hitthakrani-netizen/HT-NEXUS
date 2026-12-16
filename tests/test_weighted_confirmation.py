@@ -27,7 +27,7 @@ def test_four_strong_confluences_can_qualify_without_all_six():
     assert qualified is True
 
 
-def test_four_checks_below_quality_floor_are_rejected():
+def test_four_checks_with_score_above_shared_floor_are_accepted():
     checks = {
         "momentum": True,
         "vwap": False,
@@ -41,7 +41,7 @@ def test_four_checks_below_quality_floor_are_rejected():
 
     assert count == 4
     assert score == 75.0
-    assert qualified is False
+    assert qualified is True
 
 
 def test_high_score_without_momentum_or_vwap_is_rejected():
