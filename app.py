@@ -6,7 +6,6 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 from market_data import DhanDataClient, generate_access_token, parse_universe
 from backtest import run_backtest
-from tradingview_screener import parse_tradingview_csv
 from fno_universe import load_nse_stock_fno_universe, UniverseError
 from signal_ranking import select_strongest_signal
 from scan_runner import run_stock_scan
@@ -245,18 +244,6 @@ if st.button("🔌 Test Dhan API Connection"):
     except Exception as e:
         st.error(f"Dhan connection test failed: {e}")
 
-st.markdown("### TradingView Stock Screener Confirmation")
-st.caption("TradingViewમાં Stock Screenerનું CSV Export અહીં upload કરો. Official live screener API/scraping પર આધાર નથી; CSV data માત્ર extra confirmation છે.")
-tv_file = st.file_uploader("TradingView Screener CSV (optional)", type=["csv"], key="tv_stock_screener_csv")
-tv_screener = None
-if tv_file is not None:
-    try:
-        tv_screener = parse_tradingview_csv(tv_file.getvalue())
-        st.success(f"TradingView CSV loaded: {len(tv_screener)} symbols. Uploaded screener must agree with the stock signal.")
-    except Exception as tv_error:
-        st.error(f"TradingView CSV error: {tv_error}")
-        tv_screener = {}
-
 if btst_run_clicked:
     scan_started_at = datetime.now(IST)
     # Never leave yesterday's/previous-strategy signal visible if this scan errors or returns NO TRADE.
@@ -278,7 +265,7 @@ if btst_run_clicked:
                 lookback_days=lookback,
                 daily_lookback_days=daily_lookback,
                 scan_started_at=scan_started_at,
-                tv_screener=tv_screener,
+                tv_screener=None,
                 progress_callback=progress.progress,
                 daily_candles_loader=_cached_daily_candles,
                 clock=lambda: datetime.now(IST),
@@ -344,14 +331,6 @@ if "stock_signals" in st.session_state and st.session_state.get("stock_signals_s
             st.error("NSE data conflicts with the Dhan stock direction. Candidate rejected. " + nsec.get("reason", ""))
         else:
             st.info("NSE public snapshot was unavailable or did not independently match this stock. Dhan candle checks remain primary; no NSE bonus was added. " + nsec.get("reason", ""))
-        tvc = best.get("tradingview_confirmation", {})
-        if tvc.get("matched") and tvc.get("aligned"):
-            st.success(f"TradingView confirmation: PASS • {tvc.get('score',0)}/100")
-            st.caption(tvc.get("reason",""))
-        elif tv_screener is not None:
-            st.error("TradingView confirmation was not passed. This candidate should not be treated as a trade.")
-        else:
-            st.info("TradingView CSV was not uploaded; NSE public stock snapshot + Dhan candle confirmation were used.")
         if best.get("strategy") == "BTST" and best.get("btst_quality"):
             st.markdown("**BTST Closing Quality**")
             st.json(best["btst_quality"])
@@ -416,26 +395,6 @@ if "stock_signals" in st.session_state and st.session_state.get("stock_signals_s
             st.dataframe(pd.DataFrame(st.session_state["stock_diagnostics"]),use_container_width=True,hide_index=True)
 
 
-
-st.divider()
-st.subheader("🏛️ NSE STOCK MARKET CONFIRMATION")
-st.caption("The primary live price cross-check is Dhan's real-time NSE_EQ marketfeed snapshot for the full F&O cash-equity universe. NSE Most Active Underlying, Volume Gainers and OI Spurts are supplementary public website snapshots, not a licensed NSE Data & Analytics feed; they may be delayed or rate-limited.")
-if st.session_state.get("nse_scan_fetched_at"):
-    st.caption("NSE snapshot fetched: " + st.session_state["nse_scan_fetched_at"])
-    snap = st.session_state.get("nse_scan_snapshot", {})
-    for section in ("Most Active Underlying", "Volume Gainers", "OI Spurts"):
-        frame = snap.get(section)
-        if isinstance(frame, pd.DataFrame) and not frame.empty:
-            with st.expander(f"{section} ({len(frame)} rows)"):
-                st.dataframe(frame.head(50), use_container_width=True, hide_index=True)
-    errs = st.session_state.get("nse_scan_errors", {})
-    if errs:
-        with st.expander("NSE data availability / errors"):
-            for section, error in errs.items():
-                st.warning(f"{section}: {error}")
-else:
-    st.info("NSE stock confirmation is fetched automatically when ONE-CLICK SCAN is pressed.")
-st.caption("Dhan's real-time NSE_EQ quote validates the completed-candle entry and refreshes entry/SL/targets; public NSE snapshots add independent stock-level corroboration when available. Positive OI change indicates positioning, not buyer/seller identity. NIFTY/index data is not a required stock filter.")
 
 st.divider()
 st.subheader("🐋 HT NEXUS — BIG PLAYER RADAR")
