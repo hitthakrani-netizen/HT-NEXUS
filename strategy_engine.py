@@ -8,8 +8,8 @@ from indicators import add_indicators, resample_ohlcv
 
 IST = ZoneInfo("Asia/Kolkata")
 BTST_START, BTST_END = time(15, 16), time(15, 29)
-MIN_QUALITY_SCORE = 80.0
-MIN_CONFIRMATIONS = 4
+MIN_QUALITY_SCORE = 70.0
+MIN_CONFIRMATIONS = 3
 
 
 def validate_btst_confirmation(pre_signal, confirmation_signal, candle_age_min, interval_minutes):
@@ -33,11 +33,11 @@ def validate_btst_confirmation(pre_signal, confirmation_signal, candle_age_min, 
     try:
         pre_rank = float(pre_signal.get("rank_score", 0) or 0)
         final_rank = float(confirmation_signal.get("rank_score", 0) or 0)
-        rank_ok = final_rank >= pre_rank - 15.0
+        rank_ok = final_rank >= pre_rank - 25.0
     except (TypeError, ValueError):
         pre_rank, final_rank, rank_ok = 0.0, 0.0, False
     if not rank_ok:
-        failures.append("final rank fell more than 15 points below shortlist rank")
+        failures.append("final rank fell more than 25 points below shortlist rank")
 
     try:
         score = float(confirmation_signal.get("score", 0) or 0)
@@ -173,12 +173,12 @@ def evaluate_symbol(symbol, intraday, daily, regime, strategy="BTST", sector_rel
     day = d.iloc[-1]
     candidates = []
     for side in ("LONG", "SHORT"):
-        daily_trend = bool(day.close > day.ema20 > day.ema50 > day.ema200) if side == "LONG" else bool(day.close < day.ema20 < day.ema50 < day.ema200)
+        daily_trend = bool(day.close > day.ema20 > day.ema50 and day.close > day.ema200) if side == "LONG" else bool(day.close < day.ema20 < day.ema50 and day.close < day.ema200)
         if not daily_trend:
             continue
         # NIFTY regime is context only, never a mandatory stock-signal filter.
         # This keeps stock BTST/SWING signals independent of index direction.
-        if (side == "LONG" and not 50 <= day.rsi14 <= 75) or (side == "SHORT" and not 25 <= day.rsi14 <= 50):
+        if (side == "LONG" and not 45 <= day.rsi14 <= 78) or (side == "SHORT" and not 22 <= day.rsi14 <= 55):
             continue
         checks = _intraday_checks(intraday, side)
         if not checks or not checks["trend"]:
@@ -215,14 +215,14 @@ def evaluate_symbol(symbol, intraday, daily, regime, strategy="BTST", sector_rel
                 score += 10 if close_location >= .80 else 5 if close_location >= .65 else 0
                 score += 5 if late_volume_ratio >= 1.20 else 0
                 score -= 5 if vwap_extension_pct > 2.5 else 0
-                if close_location < .50 or vwap_extension_pct > 4.0:
+                if close_location < .45 or vwap_extension_pct > 5.5:
                     continue
             else:
                 weakness_location = 1.0 - close_location
                 score += 10 if weakness_location >= .80 else 5 if weakness_location >= .65 else 0
                 score += 5 if late_volume_ratio >= 1.20 else 0
                 score -= 5 if vwap_extension_pct > 2.5 else 0
-                if weakness_location < .50 or vwap_extension_pct > 4.0:
+                if weakness_location < .45 or vwap_extension_pct > 5.5:
                     continue
         score = min(100.0, score)
         if score < MIN_QUALITY_SCORE:
@@ -309,7 +309,7 @@ def diagnose_symbol(intraday, daily, strategy="BTST"):
                 "Strong candle body/close": bool(checks["strong_candle"]),
                 "Breakout / breakdown": bool(checks["breakout"]),
                 "Completed 15m trend + volume": bool(checks["mtf"]),
-                "Weighted confluence >= 80 and 4/6": bool(confluence_ok),
+                "Weighted confluence >= 70 and 3/6": bool(confluence_ok),
                 "Volume or breakout anchor": bool(checks["volume"] or checks["breakout"]),
                 "Momentum or VWAP confirmation": bool(checks["momentum"] or checks["vwap"]),
                 "ATR / entry valid": bool(
@@ -337,7 +337,7 @@ def diagnose_symbol(intraday, daily, strategy="BTST"):
                         if pd.notna(vwap_value) and vwap_value > 0 else 999.0
                     )
                     directional_close = close_location if side == "LONG" else 1.0 - close_location
-                    close_quality = bool(directional_close >= 0.50 and vwap_extension <= 4.0)
+                    close_quality = bool(directional_close >= 0.45 and vwap_extension <= 5.5)
                 flags["BTST closing quality"] = close_quality
 
         failures = [name for name, passed in flags.items() if not passed]
