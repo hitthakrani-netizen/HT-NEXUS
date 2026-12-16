@@ -9,7 +9,7 @@ from indicators import add_indicators, resample_ohlcv
 IST = ZoneInfo("Asia/Kolkata")
 BTST_START, BTST_END = time(15, 16), time(15, 29)
 MIN_QUALITY_SCORE = 70.0
-MIN_CONFIRMATIONS = 3
+MIN_CONFIRMATIONS = 4
 
 
 def validate_btst_confirmation(pre_signal, confirmation_signal, candle_age_min, interval_minutes):
@@ -309,7 +309,7 @@ def diagnose_symbol(intraday, daily, strategy="BTST"):
                 "Strong candle body/close": bool(checks["strong_candle"]),
                 "Breakout / breakdown": bool(checks["breakout"]),
                 "Completed 15m trend + volume": bool(checks["mtf"]),
-                "Weighted confluence >= 70 and 3/6": bool(confluence_ok),
+                "Weighted confluence >= 70 and 4/6": bool(confluence_ok),
                 "Volume or breakout anchor": bool(checks["volume"] or checks["breakout"]),
                 "Momentum or VWAP confirmation": bool(checks["momentum"] or checks["vwap"]),
                 "ATR / entry valid": bool(
