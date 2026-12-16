@@ -230,7 +230,7 @@ def _best_nifty_option(client, bias: str, spot: float) -> dict | None:
     return checked[0]
 
 
-def run_morning_sniper() -> dict:
+def run_morning_sniper(client_override=None) -> dict:
     now = datetime.now(IST)
     result = {
         "strategy": "MORNING_NIFTY_SNIPER",
@@ -241,7 +241,7 @@ def run_morning_sniper() -> dict:
         if not (clock_time(9, 35) <= now.time() <= clock_time(9, 50)):
             result.update(status="OUTSIDE_WINDOW", reason="Expected scan window is 09:35-09:50 IST.")
             return result
-        client = _client()
+        client = client_override if client_override is not None else _client()
         end = now.replace(tzinfo=None)
         start = end - timedelta(days=7)
         candles = client.intraday(
