@@ -323,7 +323,7 @@ if st.button("🔌 Test Dhan API Connection"):
 if btst_run_clicked:
     scan_started_at = datetime.now(IST)
     # Never leave yesterday's/previous-strategy signal visible if this scan errors or returns NO TRADE.
-    for stale_key in ("stock_signals", "stock_signals_strategy", "stock_option_result",
+    for stale_key in ("market_pulse", "stock_signals", "stock_signals_strategy", "stock_option_result",
                       "stock_option_error", "scan_duration_sec", "btst_phase_status",
                       "scan_integrity", "live_nse_eq_quote_fetched_at", "live_nse_eq_quote_count",
                       "nse_scan_snapshot", "nse_scan_errors", "nse_scan_fetched_at",
@@ -348,6 +348,7 @@ if btst_run_clicked:
                 max_workers=4,
             )
             result = output.result
+            st.session_state["market_pulse"] = output.market_pulse
             st.session_state["live_nse_eq_quote_fetched_at"] = output.quote_fetched_at.strftime("%d-%b-%Y %H:%M:%S IST")
             st.session_state["live_nse_eq_quote_count"] = output.quote_count
             st.session_state["nse_scan_snapshot"] = output.nse_snapshot
@@ -368,6 +369,52 @@ if btst_run_clicked:
 
 if "scan_duration_sec" in st.session_state:
     st.caption(f"Last one-click scan completed in {st.session_state['scan_duration_sec']:.1f} seconds (includes automatic option-chain check when a stock qualifies).")
+
+# Tredye-inspired market pulse: context only, never a NIFTY/index gate.
+pulse = st.session_state.get("market_pulse", {})
+if pulse.get("status") == "AVAILABLE":
+    st.subheader("📡 HT NEXUS — F&O MARKET PULSE")
+    st.caption("Dhan live NSE_EQ quotes across the scanned F&O stock universe. This is market context only; it never blocks a valid BTST/SWING stock setup.")
+    p1, p2, p3, p4 = st.columns(4)
+    p1.metric("Breadth", pulse.get("pulse", "MIXED"))
+    p2.metric("Advances / Declines", f"{pulse.get('advances', 0)} / {pulse.get('declines', 0)}")
+    p3.metric("Median stock move", f"{pulse.get('median_change_pct', 0):+.2f}%")
+    p4.metric("Stocks covered", f"{pulse.get('stocks_covered', 0)} / {pulse.get('expected_stocks', 0)}")
+    p5, p6, p7 = st.columns(3)
+    p5.metric("Turnover pressure proxy", f"{pulse.get('turnover_imbalance_pct', 0):+.1f}%")
+    depth_value = pulse.get("depth_imbalance_pct")
+    p6.metric("Visible 5-level depth", "N/A" if depth_value is None else f"{depth_value:+.1f}%")
+    p7.metric("Sector labels available", f"{pulse.get('sector_coverage', 0)}")
+    with st.expander("F&O Radar — top movers and volume leaders", expanded=False):
+        movers_col, losers_col = st.columns(2)
+        gainers = pulse.get("top_gainers", [])
+        losers = pulse.get("top_losers", [])
+        volume_leaders = pulse.get("top_volume", [])
+        with movers_col:
+            st.markdown("**Top gainers**")
+            if gainers:
+                st.dataframe(pd.DataFrame(gainers)[["Stock", "LTP", "Change %", "Volume"]], use_container_width=True, hide_index=True)
+            else:
+                st.caption("No gainers in the current quote set.")
+        with losers_col:
+            st.markdown("**Top losers**")
+            if losers:
+                st.dataframe(pd.DataFrame(losers)[["Stock", "LTP", "Change %", "Volume"]], use_container_width=True, hide_index=True)
+            else:
+                st.caption("No losers in the current quote set.")
+        st.markdown("**Highest day-volume stocks**")
+        if volume_leaders:
+            st.dataframe(pd.DataFrame(volume_leaders)[["Stock", "LTP", "Change %", "Volume"]], use_container_width=True, hide_index=True)
+        sectors = pulse.get("sector_strength", [])
+        if sectors:
+            st.markdown("**Sector strength (only where reliable sector labels exist)**")
+            st.dataframe(pd.DataFrame(sectors), use_container_width=True, hide_index=True)
+        else:
+            st.caption("Sector strength is not shown because the current Dhan F&O instrument universe does not provide verified sector labels.")
+    st.caption("Turnover pressure = LTP × day volume, weighted by positive/negative movers; it is a proxy, not actual FII/DII flow. Visible depth can be cancelled and is not proof of institutional orders.")
+elif pulse.get("status") == "UNAVAILABLE":
+    st.warning("F&O Market Pulse unavailable: " + str(pulse.get("reason", "Dhan quote data missing.")))
+
 
 if "stock_signals" in st.session_state and st.session_state.get("stock_signals_strategy") == strategy:
     signals=st.session_state["stock_signals"]

@@ -5,7 +5,7 @@ configured read-only Dhan client. No Streamlit imports or session state here.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Callable, Optional
 from zoneinfo import ZoneInfo
@@ -18,6 +18,7 @@ from nse_market_data import NSEMarketData
 from scanner_engine import ScanResult, run_scan
 from stock_options import scan_stock_option_chain
 from stock_scan_service import scan_one_stock
+from market_pulse import build_market_pulse
 
 IST = ZoneInfo("Asia/Kolkata")
 
@@ -31,6 +32,7 @@ class StockScanOutput:
     nse_snapshot: dict
     nse_errors: dict
     nse_available: bool
+    market_pulse: dict = field(default_factory=dict)
 
 
 def _now_ist(clock: Callable[[], datetime]) -> datetime:
@@ -107,6 +109,7 @@ def run_stock_scan(
         "regime": "STOCK_ONLY",
         "reason": "NIFTY/index is not fetched or used as a stock filter.",
     }
+    market_pulse = build_market_pulse(live_quotes, universe)
     daily_start = _now_ist(clock).date() - timedelta(days=int(daily_lookback_days))
     daily_loader = daily_candles_loader or _default_daily_loader
 
@@ -167,4 +170,5 @@ def run_stock_scan(
         nse_snapshot=nse_snapshot,
         nse_errors=nse_errors,
         nse_available=nse_sources_ready >= 2,
+        market_pulse=market_pulse,
     )
