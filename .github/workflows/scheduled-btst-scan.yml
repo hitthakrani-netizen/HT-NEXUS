@@ -2,7 +2,7 @@ name: Scheduled BTST Stock Scan
 
 on:
   schedule:
-    # 09:15 UTC = 14:45 IST, Monday-Friday. Start early so GitHub scheduler delays have buffer; worker waits for 15:18 IST.
+    # 09:15 UTC = 14:45 IST, Monday-Friday. Start early so GitHub scheduler delays have buffer; worker waits for 15:16 IST.
     - cron: "15 9 * * 1-5"
   workflow_dispatch:
 
