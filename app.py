@@ -133,12 +133,14 @@ with st.sidebar:
 
 
 def _dhan_client():
-    """Reuse a session token and automatically generate a new one near expiry."""
+    """Prefer cached/automatic auth, but fall back to a configured 24-hour token."""
     cid = str(client_id).strip()
     if not cid:
         raise ValueError("Set DHAN_CLIENT_ID in Streamlit Secrets.")
     pin = _secret_or_env("DHAN_PIN")
     totp_secret = _secret_or_env("DHAN_TOTP_SECRET")
+    fallback_token = _secret_or_env("DHAN_ACCESS_TOKEN") or str(token or "").strip()
+
     if pin and totp_secret:
         cached = st.session_state.get("dhan_auto_auth", {})
         expiry_text = cached.get("expiryTime", "")
@@ -150,14 +152,25 @@ def _dhan_client():
                     valid_until = valid_until.replace(tzinfo=IST)
             except ValueError:
                 valid_until = None
-        if cached.get("client_id") != cid or not cached.get("accessToken") or not valid_until or valid_until <= datetime.now(IST) + timedelta(minutes=5):
+        if cached.get("client_id") == cid and cached.get("accessToken") and valid_until and valid_until > datetime.now(IST) + timedelta(minutes=5):
+            return DhanDataClient(cid, cached["accessToken"])
+        try:
             fresh = generate_access_token(cid, pin, totp_secret)
             st.session_state["dhan_auto_auth"] = {"client_id": cid, "accessToken": fresh["accessToken"], "expiryTime": fresh.get("expiryTime", "")}
-            cached = st.session_state["dhan_auto_auth"]
-        return DhanDataClient(cid, cached["accessToken"])
-    if not token:
+            return DhanDataClient(cid, fresh["accessToken"])
+        except Exception as auth_error:
+            if fallback_token:
+                st.session_state["dhan_auth_fallback_reason"] = str(auth_error)
+                return DhanDataClient(cid, fallback_token)
+            raise ValueError(
+                f"Dhan automatic TOTP login failed: {auth_error} "
+                "Add a current DHAN_ACCESS_TOKEN as fallback in Streamlit Secrets, "
+                "or refresh the active TOTP setup in Dhan."
+            ) from auth_error
+
+    if not fallback_token:
         raise ValueError("Configure DHAN_PIN and DHAN_TOTP_SECRET for automatic login, or provide a valid 24-hour DHAN_ACCESS_TOKEN.")
-    return DhanDataClient(cid, token)
+    return DhanDataClient(cid, fallback_token)
 
 
 @st.cache_data(ttl=21600, show_spinner=False)
