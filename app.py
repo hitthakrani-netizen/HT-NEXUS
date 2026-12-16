@@ -52,17 +52,22 @@ section[data-testid="stSidebar"] { min-width: 290px; }
 .ht-radar-kicker {color:#50ffc0;font-size:.68rem;letter-spacing:.2em;font-weight:900;}
 .ht-radar-title {color:#f3fff9;font-size:1.55rem;font-weight:950;letter-spacing:.04em;margin:3px 0;}
 .ht-radar-sub {color:#91a9b8;font-size:.78rem;}
-.ht-tile-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(138px,1fr));gap:9px;margin:12px 0 18px;}
-.ht-stock-tile {position:relative;overflow:hidden;min-height:104px;border-radius:13px;padding:11px 12px;background:linear-gradient(145deg,rgba(0,255,145,.15),rgba(5,24,31,.96));border:1px solid rgba(0,255,150,.48);box-shadow:inset 0 0 22px rgba(0,255,150,.07),0 0 13px rgba(0,255,150,.07);}
-.ht-stock-tile.down {background:linear-gradient(145deg,rgba(255,35,100,.16),rgba(30,10,24,.97));border-color:rgba(255,55,105,.48);box-shadow:inset 0 0 22px rgba(255,35,100,.07),0 0 13px rgba(255,35,100,.06);}
+.ht-tile-grid {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));grid-auto-rows:88px;gap:9px;margin:12px 0 18px;}
+.ht-stock-tile {position:relative;overflow:hidden;min-height:88px;border-radius:15px;padding:12px;background:linear-gradient(145deg,rgba(0,255,145,.18),rgba(5,24,31,.98));border:1px solid rgba(0,255,150,.55);box-shadow:inset 0 0 22px rgba(0,255,150,.08),0 0 15px rgba(0,255,150,.08);display:flex;flex-direction:column;justify-content:space-between;}
+.ht-stock-tile.down {background:linear-gradient(145deg,rgba(255,35,100,.2),rgba(30,10,24,.98));border-color:rgba(255,55,105,.6);box-shadow:inset 0 0 22px rgba(255,35,100,.08),0 0 15px rgba(255,35,100,.07);}
 .ht-stock-tile.flat {background:linear-gradient(145deg,rgba(110,150,170,.13),rgba(10,20,31,.97));border-color:rgba(140,180,200,.3);}
+.ht-stock-tile.big {grid-column:span 2;grid-row:span 2;min-height:185px;padding:16px;}
+.ht-stock-tile.medium {grid-column:span 2;min-height:88px;}
 .ht-stock-name {color:#f4fff9;font-size:.9rem;font-weight:900;letter-spacing:.035em;}
 .ht-stock-price {color:#fff;font-size:1.13rem;font-weight:850;margin-top:7px;}
-.ht-stock-change {color:#5dffb0;font-size:.77rem;font-weight:800;}
+.ht-stock-change {color:#5dffb0;font-size:.85rem;font-weight:950;}
 .down .ht-stock-change {color:#ff6d91;}
+.ht-stock-tile.big .ht-stock-name {font-size:1.15rem;}
+.ht-stock-tile.big .ht-stock-price {font-size:1.8rem;}
+.ht-stock-tile.big .ht-stock-change {font-size:1.35rem;}
 .ht-stock-depth {color:#9bb4bf;font-size:.68rem;margin-top:5px;}
 .ht-glow-line {height:3px;border-radius:8px;background:linear-gradient(90deg,#00ff9d,#12a6ff,transparent);margin:12px 0;}
-@media(max-width:600px){.ht-radar-shell{padding:13px;border-radius:17px}.ht-tile-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.ht-stock-tile{min-height:95px;padding:9px}}
+@media(max-width:600px){.ht-radar-shell{padding:13px;border-radius:17px}.ht-tile-grid{grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-rows:82px;gap:7px}.ht-stock-tile{min-height:82px;padding:9px}.ht-stock-tile.big{min-height:171px}.ht-stock-tile.medium{min-height:82px}}
 
 .stButton > button { min-height:48px; border-radius:13px; font-weight:750; box-shadow:0 4px 12px rgba(25,65,110,.10); }
 @media (max-width:768px) {
@@ -411,50 +416,28 @@ def _render_big_player_radar():
     m2.metric("5-level Bid Qty", f"{buy_total:,}")
     m3.metric("5-level Ask Qty", f"{sell_total:,}")
     m4.metric("Net depth", f"{(buy_total-sell_total):+,}")
-    # Neon stock tiles: each card is generated from the same live Dhan snapshot.
+    # Percentage leaders first: larger cards represent larger absolute day moves.
     tile_frame = frame.copy()
-    tile_frame["_activity"] = tile_frame["Volume"] + tile_frame["Bid Qty (5L)"] + tile_frame["Ask Qty (5L)"]
-    tile_frame = tile_frame.sort_values(["_activity", "Volume"], ascending=False).head(36)
+    tile_frame["_move"] = pd.to_numeric(tile_frame["Change %"], errors="coerce").fillna(0).abs()
+    tile_frame = tile_frame.sort_values(["_move", "Volume"], ascending=False).head(36)
     tile_cards = []
-    for _, item in tile_frame.iterrows():
+    for rank, (_, item) in enumerate(tile_frame.iterrows()):
         change = float(item["Change %"])
         imbalance = float(item["Depth Imbalance %"])
         tile_class = "up" if change > 0.15 else ("down" if change < -0.15 else "flat")
+        size_class = "big" if rank < 2 else ("medium" if rank < 8 else "")
         sign = "+" if change > 0 else ""
         tile_cards.append(
-            f'<div class="ht-stock-tile {tile_class}">'
-            f'<div class="ht-stock-name">{item["Stock"]}</div>'
-            f'<div class="ht-stock-price">₹{float(item["LTP"]):,.2f}</div>'
-            f'<div class="ht-stock-change">{sign}{change:.2f}%</div>'
-            f'<div class="ht-stock-depth">DEPTH IMBALANCE {imbalance:+.1f}%</div>'
+            f'<div class="ht-stock-tile {tile_class} {size_class}">'
+            f'<div><div class="ht-stock-name">#{rank+1} · {item["Stock"]}</div>'
+            f'<div class="ht-stock-price">₹{float(item["LTP"]):,.2f}</div></div>'
+            f'<div><div class="ht-stock-change">{sign}{change:.2f}%</div>'
+            f'<div class="ht-stock-depth">DEPTH IMBALANCE {imbalance:+.1f}% · VOL {int(item["Volume"]):,}</div></div>'
             f'</div>'
         )
     if tile_cards:
-        st.markdown("**LIVE STOCK FIELD · MOST ACTIVE 36**", help="Cards are ranked by traded volume plus displayed bid/ask quantity.")
+        st.markdown("**TOP PERCENTAGE MOVERS · BIGGER MOVE = BIGGER TILE**", help="Ranked by absolute daily percentage change. Green = positive move; red = negative move. Values come from Dhan's live NSE_EQ snapshot.")
         st.markdown('<div class="ht-tile-grid">' + "".join(tile_cards) + '</div>', unsafe_allow_html=True)
-    try:
-        import plotly.express as px
-        chart_data = frame[(frame["Volume"] > 0) | (frame["Bid Qty (5L)"] > 0) | (frame["Ask Qty (5L)"] > 0)].copy()
-        if not chart_data.empty:
-            fig = px.treemap(
-                chart_data, path=[px.Constant("NSE Stock F&O"), "Stock"],
-                values="Volume", color="Depth Imbalance %",
-                color_continuous_scale="RdYlGn", color_continuous_midpoint=0,
-                hover_data=["LTP", "Change %", "Volume", "Bid Qty (5L)", "Ask Qty (5L)"],
-                title="Live liquidity / volume heatmap • green = bid-heavy, red = ask-heavy",
-            )
-            fig.update_layout(template="plotly_dark", paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)", font=dict(color="#d8f8e9"), margin=dict(t=45,l=5,r=5,b=5), height=520, coloraxis_colorbar=dict(title="Depth<br>imbalance"))
-            st.plotly_chart(fig, use_container_width=True)
-    except Exception as chart_exc:
-        st.caption("Heatmap unavailable: " + str(chart_exc))
-    st.markdown("**Largest visible bid / ask liquidity**")
-    ranked = frame.assign(_abs_imbalance=frame["Depth Imbalance %"].abs()).sort_values(
-        ["_abs_imbalance", "Volume"], ascending=False
-    ).drop(columns=["_abs_imbalance"])
-    st.dataframe(
-        ranked[["Stock","LTP","Change %","Volume","Bid Qty (5L)","Ask Qty (5L)","Depth Imbalance %"]].head(30),
-        use_container_width=True, hide_index=True,
-    )
     symbols = sorted(frame["Stock"].dropna().astype(str).unique().tolist())
     if symbols:
         chosen = st.selectbox("Inspect five-level order book", symbols, key="radar_selected_symbol")
