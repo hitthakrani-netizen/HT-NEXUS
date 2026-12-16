@@ -307,6 +307,17 @@ if "stock_signals" in st.session_state and st.session_state.get("stock_signals_s
         df=pd.DataFrame([{"Stock":best["symbol"],"Strategy":best["strategy"],"Side":best["side"],"Entry":round(best["entry"],2),"Stop Loss":round(best["stop_loss"],2),"Target 1":round(best.get("target1",best["target"]),2),"Target 2":round(best.get("target2",best["target"]),2),"R:R":round(best["risk_reward"],2),"Score":best["score"],"Rank Score":best.get("rank_score",0),"Status":best.get("score_label","WATCHLIST"),"Sector":best.get("sector","")}])
         st.dataframe(df,use_container_width=True,hide_index=True)
         st.write(best["reasons"])
+        st.markdown("#### 📊 Stock Signal Chart — Why this trade?")
+        st.info("Pattern: "+str(best.get("pattern","TREND CONTINUATION"))+" • Setup score: "+str(best.get("score","N/A"))+"/100 • Rank: "+str(best.get("rank_score","N/A")))
+        chart_rows = best.get("chart_data", [])
+        if chart_rows:
+            chart_df = pd.DataFrame(chart_rows).set_index("time")
+            st.line_chart(chart_df, height=230, use_container_width=True)
+        evidence = best.get("evidence", {})
+        if evidence:
+            st.markdown("**Signal confirmations**")
+            st.write("  •  ".join(("✓ " if passed else "○ ") + name for name, passed in evidence.items()))
+        st.caption("Chart shows completed Dhan candles with EMA20/EMA50, VWAP and the relevant breakout/breakdown level. It explains the signal; it does not guarantee follow-through.")
         live_quote = best.get("live_quote", {})
         if live_quote:
             st.success(
