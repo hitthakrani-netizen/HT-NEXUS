@@ -10,6 +10,7 @@ from tradingview_screener import parse_tradingview_csv
 from fno_universe import load_nse_stock_fno_universe, UniverseError
 from signal_ranking import select_strongest_signal
 from scan_runner import run_stock_scan
+from big_player_radar import parse_market_depth, depth_levels
 
 IST=ZoneInfo("Asia/Kolkata")
 st.set_page_config(page_title="HT NEXUS", page_icon="📈", layout="wide", initial_sidebar_state="collapsed")
@@ -334,6 +335,88 @@ if st.session_state.get("nse_scan_fetched_at"):
 else:
     st.info("NSE stock confirmation is fetched automatically when ONE-CLICK SCAN is pressed.")
 st.caption("Dhan's real-time NSE_EQ quote validates the completed-candle entry and refreshes entry/SL/targets; public NSE snapshots add independent stock-level corroboration when available. Positive OI change indicates positioning, not buyer/seller identity. NIFTY/index data is not a required stock filter.")
+
+st.divider()
+st.subheader("🐋 HT NEXUS — BIG PLAYER RADAR")
+st.caption("Separate read-only market-depth dashboard. It does not change or call the NIFTY Morning Sniper or BTST/SWING signal engines.")
+st.info("Live view uses Dhan NSE_EQ quote + five-level market depth snapshots. Auto-refresh runs every 8 seconds only while this page is open and the NSE market is open. Large visible quantity is liquidity, not proof of FII identity or an executed block trade.")
+radar_auto = st.toggle("Enable live auto-refresh (8 seconds)", value=True, key="radar_auto_refresh")
+
+@st.fragment(run_every="8s")
+def _render_big_player_radar():
+    now = datetime.now(IST)
+    market_open = (now.weekday() < 5 and
+                   datetime.strptime("09:15", "%H:%M").time() <= now.time().replace(tzinfo=None) <=
+                   datetime.strptime("15:30", "%H:%M").time())
+    st.caption("Market status: " + ("OPEN • NSE" if market_open else "CLOSED • last snapshot can be viewed; live refresh is paused"))
+    if not universe:
+        st.warning("NSE Stock F&O universe is unavailable. Radar will not use a guessed stock list.")
+        return
+    if not market_open and "radar_snapshot" not in st.session_state:
+        st.info("Open during NSE market hours (09:15–15:30 IST) to start live depth snapshots.")
+        return
+    should_fetch = market_open and radar_auto
+    if should_fetch or "radar_snapshot" not in st.session_state:
+        try:
+            radar_client = _dhan_client()
+            ids = [str(x["security_id"]) for x in universe if x.get("security_id")]
+            with st.spinner("Fetching Dhan live market depth for NSE Stock F&O..."):
+                raw = radar_client.quote(ids, "NSE_EQ")
+            radar_frame = parse_market_depth(raw, universe)
+            if radar_frame.empty:
+                st.warning("Dhan returned no usable NSE_EQ depth rows. Check the Dhan Data API entitlement and market status.")
+            else:
+                st.session_state["radar_snapshot"] = radar_frame
+                st.session_state["radar_snapshot_time"] = datetime.now(IST).strftime("%d-%b-%Y %H:%M:%S IST")
+                st.session_state.pop("radar_error", None)
+        except Exception as radar_exc:
+            st.session_state["radar_error"] = str(radar_exc)
+    if st.session_state.get("radar_error"):
+        st.error("Radar data error: " + st.session_state["radar_error"])
+    frame = st.session_state.get("radar_snapshot")
+    if frame is None or frame.empty:
+        st.info("No market-depth snapshot is available yet.")
+        return
+    st.caption("Last Dhan snapshot: " + st.session_state.get("radar_snapshot_time", "unknown"))
+    buy_total = int(frame["Bid Qty (5L)"].sum())
+    sell_total = int(frame["Ask Qty (5L)"].sum())
+    m1, m2, m3, m4 = st.columns(4)
+    m1.metric("Stocks with depth", len(frame))
+    m2.metric("5-level Bid Qty", f"{buy_total:,}")
+    m3.metric("5-level Ask Qty", f"{sell_total:,}")
+    m4.metric("Net depth", f"{(buy_total-sell_total):+,}")
+    try:
+        import plotly.express as px
+        chart_data = frame[(frame["Volume"] > 0) | (frame["Bid Qty (5L)"] > 0) | (frame["Ask Qty (5L)"] > 0)].copy()
+        if not chart_data.empty:
+            fig = px.treemap(
+                chart_data, path=[px.Constant("NSE Stock F&O"), "Stock"],
+                values="Volume", color="Depth Imbalance %",
+                color_continuous_scale="RdYlGn", color_continuous_midpoint=0,
+                hover_data=["LTP", "Change %", "Volume", "Bid Qty (5L)", "Ask Qty (5L)"],
+                title="Live liquidity / volume heatmap • green = bid-heavy, red = ask-heavy",
+            )
+            fig.update_layout(margin=dict(t=45,l=5,r=5,b=5), height=520)
+            st.plotly_chart(fig, use_container_width=True)
+    except Exception as chart_exc:
+        st.caption("Heatmap unavailable: " + str(chart_exc))
+    st.markdown("**Largest visible bid / ask liquidity**")
+    ranked = frame.assign(_abs_imbalance=frame["Depth Imbalance %"].abs()).sort_values(
+        ["_abs_imbalance", "Volume"], ascending=False
+    ).drop(columns=["_abs_imbalance"])
+    st.dataframe(
+        ranked[["Stock","LTP","Change %","Volume","Bid Qty (5L)","Ask Qty (5L)","Depth Imbalance %"]].head(30),
+        use_container_width=True, hide_index=True,
+    )
+    symbols = sorted(frame["Stock"].dropna().astype(str).unique().tolist())
+    if symbols:
+        chosen = st.selectbox("Inspect five-level order book", symbols, key="radar_selected_symbol")
+        levels = depth_levels(frame, chosen)
+        st.markdown("**" + chosen + " • five-level market depth**")
+        st.dataframe(levels, use_container_width=True, hide_index=True)
+    st.caption("Interpretation: positive depth imbalance = more displayed bid quantity; negative = more displayed ask quantity. Orders can be cancelled/changed. This is not participant identity, guaranteed support/resistance, or proof of a block deal. FII/DII cash-market figures and exchange-reported block/bulk deals are separate datasets and are not tick-by-tick participant feeds.")
+
+_render_big_player_radar()
 
 with st.expander("Historical Backtesting"):
     st.caption("Single-stock OHLC-only historical test; it does not replay historical NSE public snapshots or Dhan option chains. Historical performance does not guarantee future results.")
