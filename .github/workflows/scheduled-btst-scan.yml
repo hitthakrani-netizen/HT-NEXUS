@@ -2,8 +2,8 @@ name: Scheduled BTST Stock Scan
 
 on:
   schedule:
-    # 09:30 UTC = 15:00 IST, Monday-Friday. GitHub may delay scheduled runs.
-    - cron: "30 9 * * 1-5"
+    # 09:15 UTC = 14:45 IST, Monday-Friday. Start early so GitHub scheduler delays have buffer; worker waits for 15:18 IST.
+    - cron: "15 9 * * 1-5"
   workflow_dispatch:
 
 permissions:
@@ -16,7 +16,7 @@ concurrency:
 jobs:
   btst-scan:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - name: Checkout
         uses: actions/checkout@v4
