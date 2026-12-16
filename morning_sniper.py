@@ -303,6 +303,13 @@ def run_morning_sniper(client_override=None) -> dict:
             "bid_qty": contract["Bid Qty"], "ask_qty": contract["Ask Qty"],
             "order_flow": order_flow,
             "order_flow_source": "Nearest NIFTY FUTIDX visible depth (proxy)",
+            "pattern": setup.get("pattern", "TREND CONFIRMATION"),
+            "evidence": setup.get("evidence", {}),
+            "chart_data": setup.get("chart_data", []),
+            "ema21": setup.get("ema21"), "vwap": setup.get("vwap"),
+            "vwma20": setup.get("vwma20"), "supertrend": setup.get("supertrend"),
+            "relative_volume": setup.get("relative_volume"),
+            "resistance": setup.get("resistance"), "support": setup.get("support"),
         })
     except Exception as exc:
         result.update(status="DATA_ERROR", reason=f"{type(exc).__name__}: morning scanner could not validate market data.")
