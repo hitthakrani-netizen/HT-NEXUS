@@ -218,7 +218,18 @@ with run_col1:
         with st.expander("NIFTY run details"): st.json(nr)
 with run_col2:
     st.markdown("**BTST Stock Scanner**")
-    st.info("3:16 PM–3:29 PM IST માં ચલાવો. એ જ full F&O stock + option validation pipeline ચાલશે.")
+    st.caption("3:16 PM–3:29 PM IST • Full NSE F&O stock + automatic CALL/PUT option validation")
+    btst_run_clicked = st.button(
+        "▶ RUN BTST STOCK SCANNER",
+        key="manual_btst_run",
+        type="primary",
+        disabled=(not universe or strategy != "BTST"),
+        use_container_width=True,
+    )
+    if strategy != "BTST":
+        st.caption("પહેલાં ઉપર Strategy માં BTST પસંદ કરો.")
+    elif not universe:
+        st.caption("NSE F&O stock universe load થયા પછી button active થશે.")
 
 if strategy=="BTST" and not (datetime.strptime("15:16","%H:%M").time()<=datetime.now(IST).time().replace(tzinfo=None)<=datetime.strptime("15:29","%H:%M").time()):
     st.info("BTST ONE-CLICK window: 3:16 PM–3:29 PM IST. Press after the 3:15 one-minute candle closes; the scanner checks the 3:00–3:14 shortlist plus the completed 3:15+ confirmation, then fetches the matching CALL/PUT automatically.")
@@ -246,7 +257,7 @@ if tv_file is not None:
         st.error(f"TradingView CSV error: {tv_error}")
         tv_screener = {}
 
-if st.button("▶ RUN BTST NOW — STOCK + CALL / PUT",type="primary", disabled=not universe):
+if btst_run_clicked:
     scan_started_at = datetime.now(IST)
     # Never leave yesterday's/previous-strategy signal visible if this scan errors or returns NO TRADE.
     for stale_key in ("stock_signals", "stock_signals_strategy", "stock_option_result",
