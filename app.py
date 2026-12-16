@@ -10,6 +10,7 @@ from tradingview_screener import parse_tradingview_csv
 from fno_universe import load_nse_stock_fno_universe, UniverseError
 from signal_ranking import select_strongest_signal
 from scan_runner import run_stock_scan
+from morning_sniper import run_morning_sniper
 from big_player_radar import parse_market_depth, depth_levels
 
 IST=ZoneInfo("Asia/Kolkata")
@@ -78,6 +79,25 @@ h1 { font-size:1.55rem !important; } h2 { font-size:1.25rem !important; } h3 { f
 [data-testid="stHorizontalBlock"] { gap:.45rem; }
 .stButton > button { min-height:52px; }
 }
+
+/* HT NEXUS LIGHT-BLUE PREMIUM THEME */
+:root { color-scheme: dark; }
+[data-testid="stAppViewContainer"] { background: radial-gradient(ellipse at 15% 0%,rgba(93,181,255,.16),transparent 34%),linear-gradient(180deg,#08172b 0%,#0b1d34 55%,#0d223b 100%) !important; color:#eaf5ff; }
+[data-testid="stHeader"], [data-testid="stToolbar"] { background:transparent !important; }
+.block-container { max-width:1180px; padding-top:.8rem; }
+[data-testid="stMetric"], [data-testid="stExpander"], div[data-testid="stForm"], [data-testid="stDataFrame"] { background:rgba(24,52,82,.72) !important; border:1px solid rgba(143,204,255,.22) !important; border-radius:16px !important; }
+.stButton>button, .stDownloadButton>button, [data-testid="stFormSubmitButton"]>button { background:linear-gradient(135deg,#b9e3ff,#72bdff) !important; color:#09213b !important; border:1px solid #a6d8ff !important; font-weight:850 !important; border-radius:14px !important; min-height:50px; }
+.stButton>button:hover { background:linear-gradient(135deg,#d5efff,#91ceff) !important; border-color:#d5efff !important; }
+[data-testid="stMarkdownContainer"] h1,[data-testid="stMarkdownContainer"] h2,[data-testid="stMarkdownContainer"] h3 { color:#eaf6ff; }
+[data-testid="stCaptionContainer"], .stCaption { color:#a9c9e5 !important; }
+[data-testid="stSidebar"] { background:#0b1b30; border-right:1px solid rgba(145,205,255,.2); }
+[data-testid="stTextInput"] input,[data-testid="stNumberInput"] input { background:#102944; color:#eaf6ff; border-color:#4e83b1; }
+.ht-radar-shell { background:radial-gradient(ellipse at 12% 0%,rgba(120,196,255,.22),transparent 38%),linear-gradient(145deg,#08172b,#123455 58%,#102b48) !important; border:1px solid rgba(145,205,255,.45) !important; box-shadow:0 0 32px rgba(90,175,255,.12) !important; }
+.ht-radar-kicker,.ht-stock-change { color:#9bd6ff !important; }
+.ht-radar-title,.ht-stock-name,.ht-stock-price { color:#eff8ff !important; }
+.ht-stock-tile { background:linear-gradient(145deg,rgba(113,190,255,.24),rgba(10,31,52,.98)) !important; border-color:rgba(139,207,255,.55) !important; box-shadow:inset 0 0 20px rgba(104,183,255,.09),0 0 14px rgba(104,183,255,.07) !important; }
+.ht-stock-tile.down { background:linear-gradient(145deg,rgba(255,90,120,.2),rgba(30,18,35,.98)) !important; }
+.ht-glow-line { background:linear-gradient(90deg,#9bd6ff,#398bd1,transparent) !important; }
 </style>
 """, unsafe_allow_html=True)
 st.markdown("""<div style="padding:22px 18px;border-radius:22px;background:linear-gradient(130deg,#101d38,#18527a,#07858a);color:white;margin:4px 0 18px"><div style="font-size:.72rem;letter-spacing:.16em;font-weight:800">DHAN LIVE DATA • TECHNICAL SCANNER</div><div style="font-size:2rem;font-weight:900;margin-top:5px">⚡ HT NEXUS</div><div style="font-size:.9rem">STOCK BTST · SWING · LIVE MARKET DATA</div><div style="margin-top:12px;font-size:.75rem;font-weight:750">LIVE DATA　•　TWO TARGETS + SL　•　READ-ONLY SIGNALS</div></div>""",unsafe_allow_html=True)
@@ -164,6 +184,30 @@ c1.metric("Strategy",strategy)
 c2.metric("NSE Stock F&O",len(universe))
 c3.metric("IST",datetime.now(IST).strftime("%d %b %Y, %H:%M:%S"))
 
+
+st.markdown("### ⚡ QUICK RUN — MANUAL SCANNER")
+st.caption("Automatic GitHub schedule ઉપરાંત અહીંથી તમે market window દરમિયાન જાતે scanner ચલાવી શકો છો. Manual run પણ એ જ Dhan live data અને signal rules વાપરે છે.")
+run_col1, run_col2 = st.columns(2)
+with run_col1:
+    st.markdown("**NIFTY Morning Sniper**")
+    if st.button("▶ RUN NIFTY SNIPER", key="manual_nifty_run", type="primary"):
+        try:
+            with st.spinner("Running NIFTY 5-minute live scan through Dhan..."):
+                nifty_result = run_morning_sniper(client_override=_dhan_client())
+            st.session_state["manual_nifty_result"] = nifty_result
+        except Exception as manual_exc:
+            st.session_state["manual_nifty_result"] = {"status":"DATA_ERROR","reason":f"{type(manual_exc).__name__}: manual NIFTY run failed."}
+    nr = st.session_state.get("manual_nifty_result")
+    if nr:
+        status = nr.get("status","UNKNOWN")
+        if status == "SIGNAL": st.success(f"NIFTY {nr.get('direction')} • {nr.get('strike')} • Entry ₹{nr.get('entry')} • SL ₹{nr.get('stop_loss')} • T1 ₹{nr.get('target_1')} • T2 ₹{nr.get('target_2')}")
+        elif status == "NO_TRADE": st.warning("NIFTY NO_TRADE • "+str(nr.get("reason","No valid setup.")))
+        else: st.error(f"NIFTY {status} • "+str(nr.get("reason","Outside scan window or data issue.")))
+        with st.expander("NIFTY run details"): st.json(nr)
+with run_col2:
+    st.markdown("**BTST Stock Scanner**")
+    st.info("3:16 PM–3:29 PM IST માં ચલાવો. એ જ full F&O stock + option validation pipeline ચાલશે.")
+
 if strategy=="BTST" and not (datetime.strptime("15:16","%H:%M").time()<=datetime.now(IST).time().replace(tzinfo=None)<=datetime.strptime("15:29","%H:%M").time()):
     st.info("BTST ONE-CLICK window: 3:16 PM–3:29 PM IST. Press after the 3:15 one-minute candle closes; the scanner checks the 3:00–3:14 shortlist plus the completed 3:15+ confirmation, then fetches the matching CALL/PUT automatically.")
 
@@ -190,7 +234,7 @@ if tv_file is not None:
         st.error(f"TradingView CSV error: {tv_error}")
         tv_screener = {}
 
-if st.button("🚀 ONE-CLICK SCAN — STOCK + CALL / PUT",type="primary", disabled=not universe):
+if st.button("▶ RUN BTST NOW — STOCK + CALL / PUT",type="primary", disabled=not universe):
     scan_started_at = datetime.now(IST)
     # Never leave yesterday's/previous-strategy signal visible if this scan errors or returns NO TRADE.
     for stale_key in ("stock_signals", "stock_signals_strategy", "stock_option_result",
