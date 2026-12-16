@@ -172,13 +172,34 @@ def evaluate_morning_setup(frame: pd.DataFrame, now: datetime | None = None) -> 
     )
     if bullish == bearish:
         return {"status": "NO_TRADE", "reason": "The 09:25-09:30 candle did not pass all trend, VWAP, VWMA, Supertrend and relative-volume checks."}
+    bias = "CALL" if bullish else "PUT"
+    prior_range = df.loc[df.index < candle.index[0]].tail(6)
+    resistance = float(prior_range["high"].max()) if not prior_range.empty else float("nan")
+    support = float(prior_range["low"].min()) if not prior_range.empty else float("nan")
+    pattern = ("RESISTANCE BREAKOUT" if bullish and float(row["close"]) > resistance else
+               "SUPPORT BREAKDOWN" if bearish and float(row["close"]) < support else
+               "BULLISH TREND CONTINUATION" if bullish else "BEARISH TREND CONTINUATION")
+    chart_frame = df.loc[df.index.date == today].tail(30)
+    chart_data = []
+    for stamp, candle_row in chart_frame.iterrows():
+        chart_data.append({"time": stamp.strftime("%H:%M"), "Close": float(candle_row["close"]),
+            "EMA 21": float(candle_row["ema21"]) if pd.notna(candle_row["ema21"]) else None,
+            "VWAP": float(candle_row["vwap"]) if pd.notna(candle_row["vwap"]) else None,
+            "VWMA 20": float(candle_row["vwma20"]) if pd.notna(candle_row["vwma20"]) else None,
+            "Supertrend": float(candle_row["supertrend"]) if pd.notna(candle_row["supertrend"]) else None})
     return {
-        "status": "SETUP", "bias": "CALL" if bullish else "PUT",
+        "status": "SETUP", "bias": bias, "pattern": pattern,
         "spot": float(row["close"]), "candle_time": candle.index[0].isoformat(),
         "ema21": float(row["ema21"]), "vwap": float(row["vwap"]),
         "vwma20": float(row["vwma20"]), "supertrend": float(row["supertrend"]),
         "volume": int(current_volume), "relative_volume": round(relative_volume, 2),
-        "atr10": float(row["atr10"]),
+        "atr10": float(row["atr10"]), "resistance": resistance, "support": support,
+        "chart_data": chart_data,
+        "evidence": {"EMA21": float(row["close"]) > float(row["ema21"]) if bullish else float(row["close"]) < float(row["ema21"]),
+            "VWAP": float(row["close"]) > float(row["vwap"]) if bullish else float(row["close"]) < float(row["vwap"]),
+            "VWMA20": float(row["close"]) > float(row["vwma20"]) if bullish else float(row["close"]) < float(row["vwma20"]),
+            "Supertrend": bool(row["st_bull"]) == bullish, "Relative volume >= 1.20x": relative_volume >= 1.20,
+            "Strong candle body": body_ok, "Prior 6-candle breakout": (float(row["close"]) > resistance if bullish else float(row["close"]) < support)},
     }
 
 
