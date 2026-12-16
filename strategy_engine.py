@@ -259,6 +259,13 @@ def evaluate_symbol(symbol, intraday, daily, regime, strategy="BTST", sector_rel
             "reasons": reasons + f"; Candle body: {checks['body_pct']:.0%}; close location: {checks['close_location']:.0%}; relative volume: {float(last.volume_ratio):.2f}x", "atr": atr_value, "checks": checks, "btst_quality": btst_quality,
             "sector_relative_strength": sector_relative_strength,
             "signal_time": str(intraday.index[-1]),
+            "pattern": ("RESISTANCE BREAKOUT" if side == "LONG" and checks["breakout"] else "SUPPORT BREAKDOWN" if side == "SHORT" and checks["breakout"] else "TREND CONTINUATION"),
+            "evidence": {str(k): bool(v) for k, v in points.items()},
+            "chart_data": [{"time": pd.Timestamp(idx).strftime("%d %b %H:%M"),
+                "Close": float(bar.close), "EMA 20": float(bar.ema20),
+                "EMA 50": float(bar.ema50), "VWAP": float(bar.vwap),
+                "Breakout level": float(bar.breakout_level if side == "LONG" else bar.breakdown_level)}
+                for idx, bar in add_indicators(intraday).tail(35).iterrows()],
         })
     return max(candidates, key=lambda s: (s.get("rank_score", 0), s["score"], s["risk_reward"])) if candidates else None
 
