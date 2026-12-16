@@ -250,6 +250,19 @@ def evaluate_symbol(symbol, intraday, daily, regime, strategy="BTST", sector_rel
         target = entry+reward if side == "LONG" else entry-reward
         mtf = checks["fifteen"].iloc[-1] if len(checks["fifteen"]) else None
         reasons = "; ".join(f"{k}: {'PASS' if v else 'not confirmed'}" for k,v in points.items())
+        # Keep signal generation independent from optional chart presentation.
+        # Some test/data adapters provide raw candles without indicator columns.
+        chart_frame = add_indicators(intraday).tail(35)
+        chart_columns = {"close", "ema20", "ema50", "vwap", "breakout_level", "breakdown_level"}
+        chart_data = []
+        if chart_columns.issubset(chart_frame.columns):
+            chart_data = [
+                {"time": pd.Timestamp(idx).strftime("%d %b %H:%M"),
+                 "Close": float(bar.close), "EMA 20": float(bar.ema20),
+                 "EMA 50": float(bar.ema50), "VWAP": float(bar.vwap),
+                 "Breakout level": float(bar.breakout_level if side == "LONG" else bar.breakdown_level)}
+                for idx, bar in chart_frame.iterrows()
+            ]
         candidates.append({
             "symbol": symbol, "side": side, "strategy": strategy, "entry": entry,
             "stop_loss": stop, "target": target, "target1": entry+(risk if side=="LONG" else -risk),
@@ -261,11 +274,7 @@ def evaluate_symbol(symbol, intraday, daily, regime, strategy="BTST", sector_rel
             "signal_time": str(intraday.index[-1]),
             "pattern": ("RESISTANCE BREAKOUT" if side == "LONG" and checks["breakout"] else "SUPPORT BREAKDOWN" if side == "SHORT" and checks["breakout"] else "TREND CONTINUATION"),
             "evidence": {str(k): bool(v) for k, v in points.items()},
-            "chart_data": [{"time": pd.Timestamp(idx).strftime("%d %b %H:%M"),
-                "Close": float(bar.close), "EMA 20": float(bar.ema20),
-                "EMA 50": float(bar.ema50), "VWAP": float(bar.vwap),
-                "Breakout level": float(bar.breakout_level if side == "LONG" else bar.breakdown_level)}
-                for idx, bar in add_indicators(intraday).tail(35).iterrows()],
+            "chart_data": chart_data,
         })
     return max(candidates, key=lambda s: (s.get("rank_score", 0), s["score"], s["risk_reward"])) if candidates else None
 
