@@ -141,6 +141,25 @@ h1 { font-size:1.55rem !important; } h2 { font-size:1.25rem !important; } h3 { f
  .ht-stock-tile.flat { background:linear-gradient(145deg,#6b8297,#526d86) !important; }
  .ht-stock-change { color:#9ff0c5 !important; }
  .down .ht-stock-change { color:#ffd0dc !important; }
+
+ /* Run buttons: pale sky-blue surface with dark readable lettering */
+ .stButton > button, .stButton > button[kind="primary"],
+ [data-testid="stFormSubmitButton"] > button, .stDownloadButton > button {
+   background:linear-gradient(135deg,#d8efff 0%,#a9d9f7 100%) !important;
+   color:#102b42 !important;
+   -webkit-text-fill-color:#102b42 !important;
+   border:1px solid #8fc5e9 !important;
+   font-weight:900 !important;
+   text-shadow:none !important;
+   box-shadow:0 4px 12px rgba(12,48,78,.16) !important;
+ }
+ .stButton > button:hover, .stButton > button[kind="primary"]:hover {
+   background:linear-gradient(135deg,#e9f6ff 0%,#c3e5fb 100%) !important;
+   color:#081f33 !important;
+   -webkit-text-fill-color:#081f33 !important;
+   border-color:#6eafd9 !important;
+ }
+ /* Keep the premium blue-teal HT NEXUS header card */
  </style>
 """, unsafe_allow_html=True)
 st.markdown("""<div style="padding:22px 18px;border-radius:22px;background:linear-gradient(130deg,#101d38,#18527a,#07858a);color:white;margin:4px 0 18px"><div style="font-size:.72rem;letter-spacing:.16em;font-weight:800">DHAN LIVE DATA • TECHNICAL SCANNER</div><div style="font-size:2rem;font-weight:900;margin-top:5px">⚡ HT NEXUS</div><div style="font-size:.9rem">STOCK BTST · SWING · LIVE MARKET DATA</div><div style="margin-top:12px;font-size:.75rem;font-weight:750">LIVE DATA　•　TWO TARGETS + SL　•　READ-ONLY SIGNALS</div></div>""",unsafe_allow_html=True)
