@@ -80,6 +80,8 @@ def build_market_pulse(live_quotes: dict, universe: list[dict]) -> dict:
     unchanged = len(rows) - advances - declines
     median_change = median(changes)
     breadth_pct = advances / len(rows) * 100.0
+    for row in rows:
+        row["Relative Strength vs F&O Median %"] = round(row["Change %"] - median_change, 2)
 
     up_turnover = sum(row["Turnover Proxy (₹)"] for row in rows if row["Change %"] > 0.05)
     down_turnover = sum(row["Turnover Proxy (₹)"] for row in rows if row["Change %"] < -0.05)
@@ -120,9 +122,14 @@ def build_market_pulse(live_quotes: dict, universe: list[dict]) -> dict:
         })
     sector_strength.sort(key=lambda x: x["Average Change %"], reverse=True)
 
-    rows.sort(key=lambda x: (x["Change %"], x["Volume"]), reverse=True)
-    top_gainers = rows[:5]
-    top_losers = sorted(rows, key=lambda x: (x["Change %"], -x["Volume"]))[:5]
+    top_gainers = sorted(
+        (row for row in rows if row["Change %"] > 0.05),
+        key=lambda x: (x["Change %"], x["Volume"]), reverse=True
+    )[:5]
+    top_losers = sorted(
+        (row for row in rows if row["Change %"] < -0.05),
+        key=lambda x: (x["Change %"], -x["Volume"])
+    )[:5]
     top_volume = sorted(rows, key=lambda x: x["Volume"], reverse=True)[:5]
 
     return {
