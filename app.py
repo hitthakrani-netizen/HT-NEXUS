@@ -200,7 +200,19 @@ with run_col1:
     nr = st.session_state.get("manual_nifty_result")
     if nr:
         status = nr.get("status","UNKNOWN")
-        if status == "SIGNAL": st.success(f"NIFTY {nr.get('direction')} • {nr.get('strike')} • Entry ₹{nr.get('entry')} • SL ₹{nr.get('stop_loss')} • T1 ₹{nr.get('target_1')} • T2 ₹{nr.get('target_2')}")
+        if status == "SIGNAL":
+            st.success(f"NIFTY {nr.get('direction')} • {nr.get('strike')} • Entry ₹{nr.get('entry')} • SL ₹{nr.get('stop_loss')} • T1 ₹{nr.get('target_1')} • T2 ₹{nr.get('target_2')}")
+            st.markdown("#### 📊 NIFTY Signal Chart — Why this trade?")
+            st.info("Pattern: "+str(nr.get("pattern","Trend confirmation"))+" • Spot: ₹"+str(round(float(nr.get("spot",0)),2))+" • Relative volume: "+str(nr.get("relative_volume","N/A"))+"x")
+            chart_rows = nr.get("chart_data", [])
+            if chart_rows:
+                chart_df = pd.DataFrame(chart_rows).set_index("time")
+                st.line_chart(chart_df, height=230, use_container_width=True)
+            evidence = nr.get("evidence", {})
+            if evidence:
+                st.markdown("**Signal confirmations**")
+                st.write("  •  ".join(("✓ " if passed else "○ ") + name for name, passed in evidence.items()))
+            st.caption(f"EMA21 ₹{nr.get('ema21',0):,.2f} · VWAP ₹{nr.get('vwap',0):,.2f} · VWMA20 ₹{nr.get('vwma20',0):,.2f} · Supertrend ₹{nr.get('supertrend',0):,.2f}")
         elif status == "NO_TRADE": st.warning("NIFTY NO_TRADE • "+str(nr.get("reason","No valid setup.")))
         else: st.error(f"NIFTY {status} • "+str(nr.get("reason","Outside scan window or data issue.")))
         with st.expander("NIFTY run details"): st.json(nr)
