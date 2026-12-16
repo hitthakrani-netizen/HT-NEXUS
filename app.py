@@ -9,7 +9,7 @@ from backtest import run_backtest
 from fno_universe import load_nse_stock_fno_universe, UniverseError
 from signal_ranking import select_strongest_signal
 from scan_runner import run_stock_scan
-from morning_sniper import run_morning_sniper
+from morning_sniper import run_morning_sniper, run_nifty_morning_backtest
 from big_player_radar import parse_market_depth, depth_levels
 
 IST=ZoneInfo("Asia/Kolkata")
@@ -485,29 +485,55 @@ def _render_big_player_radar():
 
 _render_big_player_radar()
 
-with st.expander("Historical Backtesting"):
-    st.caption("Single-stock OHLC-only historical test; it does not replay historical NSE public snapshots or Dhan option chains. Historical performance does not guarantee future results.")
-    bt_symbol=st.selectbox("Backtest stock",[x["symbol"] for x in universe] or ["RELIANCE"])
-    bt_lookback=st.selectbox("Intraday history (calendar days)",[30,60,90],index=2)
-    if st.button("Run Backtest"):
+with st.expander("📊 NIFTY SNIPER BACKTEST"):
+    st.caption("NIFTY morning setupનું historical replay. આ NIFTY spot/index points આધારિત backtest છે; historical option premium/IV/spread નો backtest નથી.")
+    nifty_bt_days = st.selectbox("NIFTY history (calendar days)", [30, 60, 90], index=2, key="nifty_bt_days")
+    if st.button("▶ RUN NIFTY SNIPER BACKTEST", key="run_nifty_backtest"):
         try:
-            item=next(x for x in universe if x["symbol"]==bt_symbol)
-            client=_dhan_client(); end=datetime.now(IST).replace(tzinfo=None)
-            with st.spinner(f"Downloading {bt_symbol} candles..."):
-                intra=client.intraday(item["security_id"],"NSE_EQ","EQUITY",interval,end-timedelta(days=bt_lookback),end)
-                daily=client.daily(item["security_id"],"NSE_EQ","EQUITY",datetime.now(IST).date()-timedelta(days=daily_lookback))
-            a,b,c=st.columns(3); a.metric("Intraday candles",len(intra)); b.metric("Daily candles",len(daily)); c.metric("Interval",f"{interval} min")
-            if not intra.empty: st.caption(f"Intraday: {intra.index.min()} → {intra.index.max()}")
-            if not daily.empty: st.caption(f"Daily: {daily.index.min()} → {daily.index.max()}")
-            if intra.empty or daily.empty: st.error("Historical data is empty. Verify Security ID and Dhan Data API access.")
+            with st.spinner(f"Downloading NIFTY 5-minute history for {nifty_bt_days} days and replaying 09:30 setups..."):
+                nifty_bt = run_nifty_morning_backtest(_dhan_client(), nifty_bt_days)
+            st.metric("Historical 5-minute candles", nifty_bt["candles"])
+            st.json(nifty_bt["summary"])
+            if nifty_bt["trades"].empty:
+                st.warning("આ સમયગાળામાં કોઈ valid NIFTY morning setup મળ્યો નથી.")
             else:
-                result=run_backtest(bt_symbol,intra,daily,strategy,capital,risk)
-                st.json(result["summary"])
-                if result["summary"]["total_trades"]==0: st.warning("No historical entries met the current stock-only rules. Review candle counts and filters; zero trades is not a performance result.")
-                if not result["trades"].empty:
-                    st.dataframe(result["trades"],use_container_width=True)
-                    st.download_button("Download trades CSV",result["trades"].to_csv(index=False),file_name=f"{bt_symbol}_{strategy}_backtest.csv",mime="text/csv")
-        except Exception as e: st.error(f"Backtest error: {e}")
+                st.dataframe(nifty_bt["trades"], use_container_width=True, hide_index=True)
+                st.download_button("Download NIFTY backtest CSV", nifty_bt["trades"].to_csv(index=False), file_name="HT_NEXUS_NIFTY_Sniper_Backtest.csv", mime="text/csv")
+        except Exception as e:
+            st.error(f"NIFTY backtest error: {type(e).__name__}: {e}")
+
+with st.expander("📈 BTST STOCK SCANNER BACKTEST"):
+    st.caption("Full NSE Stock F&O universeમાંથી પસંદ કરેલા stockનું BTST-only 1-minute OHLC backtest. Historical option-chain premium replay ઉપલબ્ધ નથી.")
+    bt_symbols = [x["symbol"] for x in universe]
+    if bt_symbols:
+        bt_symbol = st.selectbox("BTST backtest stock", bt_symbols, key="btst_backtest_symbol")
+        bt_days = st.selectbox("BTST history (calendar days)", [30, 60, 90], index=2, key="btst_backtest_days")
+        bt_daily_days = st.selectbox("Daily trend history (calendar days)", [250, 365, 500, 750], index=2, key="btst_daily_history")
+        if st.button("▶ RUN BTST STOCK BACKTEST", key="run_btst_backtest"):
+            try:
+                item = next(x for x in universe if x["symbol"] == bt_symbol)
+                client = _dhan_client()
+                end = datetime.now(IST).replace(tzinfo=None)
+                with st.spinner(f"Downloading {bt_symbol} 1-minute + daily candles and replaying BTST setups..."):
+                    intra = client.intraday(item["security_id"], "NSE_EQ", "EQUITY", "1", end-timedelta(days=bt_days), end)
+                    daily = client.daily(item["security_id"], "NSE_EQ", "EQUITY", datetime.now(IST).date()-timedelta(days=bt_daily_days))
+                a, b = st.columns(2)
+                a.metric("1-minute candles", len(intra))
+                b.metric("Daily candles", len(daily))
+                if intra.empty or daily.empty:
+                    st.error("Dhan historical candle data is empty. Verify data API access and selected history.")
+                else:
+                    bt_result = run_backtest(bt_symbol, intra, daily, "BTST", capital, risk)
+                    st.json(bt_result["summary"])
+                    if bt_result["summary"]["total_trades"] == 0:
+                        st.warning("આ સમયગાળામાં હાલના BTST rules મુજબ કોઈ historical entry મળી નથી. Zero trades એ performance result નથી.")
+                    if not bt_result["trades"].empty:
+                        st.dataframe(bt_result["trades"], use_container_width=True, hide_index=True)
+                        st.download_button("Download BTST backtest CSV", bt_result["trades"].to_csv(index=False), file_name=f"{bt_symbol}_BTST_backtest.csv", mime="text/csv")
+            except Exception as e:
+                st.error(f"BTST backtest error: {type(e).__name__}: {e}")
+    else:
+        st.warning("NSE Stock F&O universe unavailable; BTST backtest cannot load a verified stock.")
 
 with st.expander("Paper Trading Journal"):
     with st.form("paper_form"):
