@@ -425,7 +425,7 @@ if "stock_signals" in st.session_state and st.session_state.get("stock_signals_s
             st.info("BTST stock setup passed the 3:00–3:14 shortlist and fresh 3:15+ confirmation; Dhan option validation is required. NSE public data is supplementary corroboration when available.")
         # Keep exactly one highest-scoring qualifying stock; never mix weaker signals.
         best=select_strongest_signal(signals)
-        df=pd.DataFrame([{"Stock":best["symbol"],"Strategy":best["strategy"],"Side":best["side"],"Entry":round(best["entry"],2),"Stop Loss":round(best["stop_loss"],2),"Target 1":round(best.get("target1",best["target"]),2),"Target 2":round(best.get("target2",best["target"]),2),"R:R":round(best["risk_reward"],2),"Score":best["score"],"Rank Score":best.get("rank_score",0),"Status":best.get("score_label","WATCHLIST"),"Sector":best.get("sector","")}])
+        df=pd.DataFrame([{"Stock":best["symbol"],"Exchange":best.get("exchange","NSE"),"Strategy":best["strategy"],"Side":best["side"],"Entry":round(best["entry"],2),"Stop Loss":round(best["stop_loss"],2),"Target 1":round(best.get("target1",best["target"]),2),"Target 2":round(best.get("target2",best["target"]),2),"R:R":round(best["risk_reward"],2),"Score":best["score"],"Rank Score":best.get("rank_score",0),"Status":best.get("score_label","WATCHLIST"),"Sector":best.get("sector","")}])
         st.dataframe(df,use_container_width=True,hide_index=True)
         st.write(best["reasons"])
         st.markdown("#### 📊 Stock Signal Chart — Why this trade?")
@@ -461,7 +461,7 @@ if "stock_signals" in st.session_state and st.session_state.get("stock_signals_s
             st.info(f"Stock setup passed technical checks: {best['symbol']} | Entry ₹{best['entry']:.2f} | SL ₹{best['stop_loss']:.2f} | Target ₹{best['target']:.2f}. Final trade still requires a liquid option contract.")
         else:
             st.warning(f"Best WATCHLIST candidate only: {best['symbol']} | Score {best['score']}/100 — not a confirmed trade.")
-        st.caption(f"Scanned {len(universe)} NSE + BSE exchange listings; {len(signals)} passed stock confirmations.")
+        st.caption(f"Scanned {len(universe)} NSE + BSE exchange listings; {len(signals)} passed stock confirmations. Winner is ranked across both exchanges.")
         option_result = st.session_state.get("stock_option_result")
         if option_result and option_result.get("best"):
             contract = option_result["best"]
@@ -504,7 +504,7 @@ if "stock_signals" in st.session_state and st.session_state.get("stock_signals_s
             inactive_quotes = int(integrity.get("inactive_quotes", 0))
             insufficient_history = int(integrity.get("insufficient_history", 0))
             if inactive_quotes > 0 and inactive_quotes == int(integrity.get("expected", -1)):
-                st.warning("NO TRADE — no NSE Stock F&O underlying had a fresh, non-zero-volume quote at scan time.")
+                st.warning("NO TRADE — no NSE/BSE stock-option underlying had a fresh, non-zero-volume quote at scan time.")
             else:
                 st.warning("No stock passed the confirmation rules in this scan. This is a genuine NO TRADE result, not an index signal.")
             if inactive_quotes or insufficient_history:
