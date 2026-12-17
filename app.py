@@ -342,7 +342,15 @@ if strategy=="BTST" and not (datetime.strptime("15:16","%H:%M").time()<=datetime
 
 if st.button("🔌 Test Dhan API Connection"):
     try:
-        profile=_dhan_client().profile()
+        try:
+            profile = _dhan_client().profile()
+        except DhanAPIError as first_error:
+            # A cached/secret token may have expired before its local expiry metadata.
+            # Retry once through the guarded TOTP refresh path on an actual profile 401.
+            if "(HTTP 401)" not in str(first_error):
+                raise
+            st.warning("Dhan rejected the current token. Trying one guarded automatic token refresh...")
+            profile = _dhan_client(force_refresh=True).profile()
         st.success("Dhan API authentication successful.")
         st.write({"Client ID matches":str(profile.get("dhanClientId"))==str(client_id).strip(),
                   "Token validity":profile.get("tokenValidity","Not returned"),
@@ -350,6 +358,7 @@ if st.button("🔌 Test Dhan API Connection"):
                   "Data validity":profile.get("dataValidity","Not returned")})
     except Exception as e:
         st.error(f"Dhan connection test failed: {e}")
+        st.caption("If Dhan says token generation is limited to once every 2 minutes, wait for the cooldown and run this test again. A manually supplied DHAN_ACCESS_TOKEN must also be current and belong to this Client ID.")
 
 if btst_run_clicked:
     scan_started_at = datetime.now(IST)
