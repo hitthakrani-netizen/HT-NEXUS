@@ -56,7 +56,7 @@ def test_runner_connects_quote_worker_engine_and_option_validation(monkeypatch):
     )
     monkeypatch.setattr(
         scan_runner, "scan_stock_option_chain",
-        lambda client, symbol, security_id, bias, strategy: {
+        lambda client, symbol, security_id, bias, strategy, **kwargs: {
             "symbol": symbol, "best": {"Type": "CALL", "Strike": 100},
         },
     )
