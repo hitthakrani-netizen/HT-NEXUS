@@ -13,6 +13,7 @@ from signal_ranking import select_strongest_signal
 from scan_runner import run_stock_scan
 from morning_sniper import run_morning_sniper, run_nifty_morning_backtest
 from nifty_btst_rocket import run_nifty_btst_rocket
+from order_block_intraday import run_order_block_intraday
 from big_player_radar import parse_market_depth, depth_levels
 
 IST=ZoneInfo("Asia/Kolkata")
@@ -307,7 +308,7 @@ c3.metric("IST",datetime.now(IST).strftime("%d %b %Y, %H:%M:%S"))
 
 st.markdown("### ⚡ QUICK RUN — MANUAL SCANNER")
 st.caption("Automatic GitHub schedule ઉપરાંત અહીંથી તમે market window દરમિયાન જાતે scanner ચલાવી શકો છો. Manual run પણ એ જ Dhan live data અને signal rules વાપરે છે.")
-run_col1, run_col2, run_col3 = st.columns(3)
+run_col1, run_col2, run_col3, run_col4 = st.columns(4)
 with run_col1:
     st.markdown("**NIFTY Morning Sniper**")
     if st.button("▶ RUN NIFTY SNIPER", key="manual_nifty_run", type="primary"):
@@ -391,6 +392,73 @@ with run_col3:
             st.error(f"NIFTY BTST ROCKET {rocket_status} • " + str(rr.get("reason", "Data issue.")))
         with st.expander("NIFTY BTST ROCKET diagnostics"):
             st.json(rr)
+
+
+with run_col4:
+    st.markdown("**ORDER BLOCK INTRADAY**")
+    st.caption("NSE + BSE F&O • 09:25 AM–03:00 PM IST • Equity + Options")
+    ob_clicked = st.button(
+        "🧱 RUN ORDER BLOCK SCANNER",
+        key="manual_order_block_intraday",
+        type="primary",
+        disabled=not universe,
+        use_container_width=True,
+    )
+    if ob_clicked:
+        try:
+            with st.spinner("Scanning active F&O movers, 5-minute BOS, displacement, OB retest and live option liquidity..."):
+                ob_result = run_order_block_intraday(_dhan_client(), universe)
+            st.session_state["manual_order_block_intraday_result"] = ob_result
+        except Exception as ob_exc:
+            st.session_state["manual_order_block_intraday_result"] = {
+                "status": "DATA_ERROR",
+                "reason": f"{type(ob_exc).__name__}: Order Block scan failed."
+            }
+    ob = st.session_state.get("manual_order_block_intraday_result")
+    if ob:
+        ob_status = ob.get("status", "UNKNOWN")
+        if ob_status == "SIGNAL":
+            ob_side = "BUY" if ob.get("direction") == "LONG" else "SELL"
+            st.success(
+                f"{ob.get('symbol')} ({ob.get('exchange')}) • EQUITY {ob_side} • "
+                f"Score {ob.get('score')}/100"
+            )
+            st.write(
+                f"**{ob.get('pattern')}** · Entry ₹{ob.get('equity', {}).get('entry')} · "
+                f"SL ₹{ob.get('equity', {}).get('stop_loss')} · "
+                f"T1 ₹{ob.get('equity', {}).get('target_1')} · "
+                f"T2 ₹{ob.get('equity', {}).get('target_2')}"
+            )
+            zone = ob.get("order_block", {})
+            st.caption(
+                f"Order Block ₹{zone.get('low')}–₹{zone.get('high')} · "
+                f"Relative volume {ob.get('relative_volume')}x · "
+                f"Scanned {ob.get('scanned_count')} active stocks"
+            )
+            opt = ob.get("options", {})
+            if opt.get("status") == "VALID":
+                st.info(
+                    f"OPTIONS {opt.get('type')} {opt.get('strike')} • Expiry {opt.get('expiry')} · "
+                    f"LTP ₹{opt.get('ltp')} · Entry ₹{opt.get('entry')} · "
+                    f"SL ₹{opt.get('stop_loss')} · T1 ₹{opt.get('target_1')} · T2 ₹{opt.get('target_2')}"
+                )
+                st.caption(
+                    f"OI {opt.get('oi'):,} · Volume {opt.get('volume'):,} · "
+                    f"Spread {opt.get('spread_pct')}% · Delta {opt.get('delta')} · "
+                    f"Quote age {opt.get('quote_age_seconds')}s"
+                )
+            else:
+                st.warning("Equity setup valid; Options: " + str(opt.get("reason", opt.get("status", "No valid contract."))))
+            st.write("  •  ".join(("✓ " if passed else "○ ") + name for name, passed in ob.get("evidence", {}).items()))
+            st.caption("Read-only signal. Equity and option orders are never placed automatically.")
+        elif ob_status == "NO_TRADE":
+            st.warning("ORDER BLOCK — NO TRADE • " + str(ob.get("reason", "No confirmed retest.")))
+        elif ob_status == "OUTSIDE_WINDOW":
+            st.info("ORDER BLOCK • " + str(ob.get("reason", "")))
+        else:
+            st.error(f"ORDER BLOCK {ob_status} • " + str(ob.get("reason", "Data issue.")))
+        with st.expander("Order Block scan diagnostics"):
+            st.json(ob)
 
 if strategy=="BTST" and not (datetime.strptime("15:16","%H:%M").time()<=datetime.now(IST).time().replace(tzinfo=None)<=datetime.strptime("15:29","%H:%M").time()):
     st.info("BTST ONE-CLICK window: 3:16 PM–3:29 PM IST. Press after the 3:15 one-minute candle closes; the scanner checks the 3:00–3:14 shortlist plus the completed 3:15+ confirmation, then fetches the matching CALL/PUT automatically.")
