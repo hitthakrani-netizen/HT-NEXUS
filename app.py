@@ -233,13 +233,22 @@ def _dhan_client(force_refresh: bool = False):
 
             seconds_since_attempt = time.time() - float(state.get("last_attempt", 0) or 0)
             if seconds_since_attempt < 120:
+                wait_seconds = max(1, int(120 - seconds_since_attempt))
+                if force_refresh:
+                    # This token has just been rejected with HTTP 401. Do not
+                    # retry the same rejected fallback/cached token as if it were
+                    # a recovery; wait for the permitted fresh-login window.
+                    raise ValueError(
+                        f"Dhan rejected the current token and its 2-minute refresh cooldown has "
+                        f"{wait_seconds}s remaining. The app will not reuse the rejected token "
+                        "or send another TOTP request early."
+                    )
                 if fallback_token:
                     state["fallback_reason"] = (
-                        "Dhan token generation is limited to one request every 2 minutes; "
-                        "using the configured access-token fallback."
+                        "Dhan token generation is in its 2-minute cooldown; "
+                        "using the configured access-token fallback for this initial connection."
                     )
                     return DhanDataClient(cid, fallback_token)
-                wait_seconds = max(1, int(120 - seconds_since_attempt))
                 raise ValueError(
                     f"Dhan token login is in its 2-minute cooldown ({wait_seconds}s remaining). "
                     "The app will not send another TOTP request during this period."
