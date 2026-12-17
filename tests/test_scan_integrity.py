@@ -93,3 +93,25 @@ def test_empty_universe_is_incomplete():
     result = assess_scan_coverage([], expected_count=0)
     assert result["complete"] is False
     assert "F&O universe is empty" in result["reason"]
+
+
+
+def test_bse_stale_quote_is_an_ineligible_stock_not_a_full_scan_failure():
+    rows = [
+        {"Stock": "AAA", "Status": "Data OK"},
+        {"Stock": "BBB", "Status": "Rejected: no fresh BSE_EQ live quote — INACTIVE: last trade is stale (420s)"},
+    ]
+    result = assess_scan_coverage(rows, expected_count=2)
+    assert result["complete"] is True
+    assert result["inactive_quotes"] == 1
+    assert result["eligible_for_confirmation"] == 1
+
+
+def test_bse_missing_quote_record_keeps_scan_incomplete():
+    rows = [
+        {"Stock": "AAA", "Status": "Data OK"},
+        {"Stock": "BBB", "Status": "Rejected: no fresh BSE_EQ live quote — DATA GAP: quote missing"},
+    ]
+    result = assess_scan_coverage(rows, expected_count=2)
+    assert result["complete"] is False
+    assert result["failed"] == 1
