@@ -33,6 +33,7 @@ class StockScanOutput:
     nse_errors: dict
     nse_available: bool
     market_pulse: dict = field(default_factory=dict)
+    exchange_coverage: dict = field(default_factory=dict)
 
 
 def _now_ist(clock: Callable[[], datetime]) -> datetime:
@@ -79,6 +80,7 @@ def run_stock_scan(
     # available cash segment independently so a BSE data issue never blocks NSE.
     quote_data = {}
     quote_request_errors = {}
+    exchange_coverage = {}
     by_segment = {}
     for item in universe:
         segment = str(item.get("exchange_segment", "NSE_EQ")).upper()
@@ -87,23 +89,43 @@ def run_stock_scan(
         try:
             payload = client.quote([item["security_id"] for item in items], segment)
             segment_data = payload.get("data", {}).get(segment, {}) if isinstance(payload, dict) else {}
-            if isinstance(segment_data, dict):
+            if isinstance(segment_data, dict) and segment_data:
                 quote_data[segment] = segment_data
+                exchange_coverage[segment] = {
+                    "status": "PASS",
+                    "underlyings": len(items),
+                    "quotes_returned": len(segment_data),
+                }
             else:
-                quote_request_errors[segment] = "Dhan returned no exchange quote object."
+                quote_request_errors[segment] = "Dhan returned an empty exchange quote object."
         except Exception as exc:
             quote_request_errors[segment] = str(exc)
+
+    # If an entire exchange endpoint is unavailable, explicitly fall back to
+    # the healthy exchange. A partial response remains an integrity failure.
+    active_segments = set(quote_data)
+    active_universe = [
+        item for item in universe
+        if str(item.get("exchange_segment", "NSE_EQ")).upper() in active_segments
+    ]
+    for segment, reason in quote_request_errors.items():
+        exchange_coverage[segment] = {
+            "status": "FALLBACK",
+            "underlyings": len(by_segment.get(segment, [])),
+            "reason": reason[:240],
+        }
+    if not active_universe:
+        details = "; ".join(f"{key}: {value}" for key, value in quote_request_errors.items())
+        raise ValueError("No NSE_EQ/BSE_EQ quote segment was available. " + details)
+
+    if len(active_universe) < len(universe):
+        universe = active_universe
 
     quote_payload = {"status": "success", "data": quote_data}
     quote_fetched_at = _now_ist(clock)
     live_quotes, live_quote_errors = extract_dhan_nse_eq_quotes(
         quote_payload, universe, now=quote_fetched_at
     )
-    for segment, reason in quote_request_errors.items():
-        for item in by_segment.get(segment, []):
-            live_quote_errors[str(item.get("scan_key") or item["symbol"])] = (
-                f"{segment} quote request failed: {reason}"
-            )
     if not live_quotes:
         examples = "; ".join(
             f"{key}: {value}" for key, value in list(live_quote_errors.items())[:4]
@@ -199,4 +221,5 @@ def run_stock_scan(
         nse_errors=nse_errors,
         nse_available=nse_sources_ready >= 2,
         market_pulse=market_pulse,
+        exchange_coverage=exchange_coverage,
     )
