@@ -67,16 +67,23 @@ def _nearest_nifty_future_id() -> str:
 
 def _attach_futures_volume(client, index_candles: pd.DataFrame, end: datetime, start: datetime) -> pd.DataFrame:
     """Use current NIFTY futures volume as a transparent proxy if spot-index volume is absent."""
-    if "volume" in index_candles and pd.to_numeric(index_candles["volume"], errors="coerce").fillna(0).gt(0).any():
-        return index_candles
+    result = index_candles.copy()
+    if "volume" not in result:
+        result["volume"] = 0.0
+    result["volume"] = pd.to_numeric(result["volume"], errors="coerce").fillna(0)
+    # Keep valid index volume; fill only missing/zero timestamps from the live
+    # nearest-futures volume proxy so one empty opening candle cannot break the scan.
+    missing_volume = ~result["volume"].gt(0)
+    if not missing_volume.any():
+        return result
     future_id = _nearest_nifty_future_id()
     futures = client.intraday(future_id, "NSE_FNO", "FUTIDX", "5", start, end)
     if futures.empty or "volume" not in futures:
         raise ValueError("Neither NIFTY index nor current NIFTY futures returned usable volume.")
-    result = index_candles.copy()
-    result["volume"] = pd.to_numeric(futures["volume"], errors="coerce").reindex(result.index).fillna(0)
-    if not result["volume"].gt(0).any():
-        raise ValueError("NIFTY futures volume could not be aligned with the index 5-minute candles.")
+    future_volume = pd.to_numeric(futures["volume"], errors="coerce").reindex(result.index).fillna(0)
+    result.loc[missing_volume, "volume"] = future_volume.loc[missing_volume]
+    if not result["volume"].gt(0).any() or result.loc[missing_volume, "volume"].le(0).any():
+        raise ValueError("NIFTY futures volume could not be aligned with all missing index 5-minute candles.")
     return result
 
 
