@@ -80,7 +80,7 @@ def evaluate_order_block(candles: pd.DataFrame, now: datetime | None = None) -> 
         return None
     df = candles.copy().sort_index()
     df = df[~df.index.duplicated(keep="last")]
-    if len(df) < 28:
+    if len(df) < 8:
         return None
 
     # Dhan timestamps mark candle starts. Never analyse the currently-forming bar.
@@ -95,7 +95,16 @@ def evaluate_order_block(candles: pd.DataFrame, now: datetime | None = None) -> 
         df = df.loc[df.index <= cutoff]
     except Exception:
         pass
-    if len(df) < 28:
+    if len(df) < 8:
+        return None
+
+    # Keep structure and volume baselines inside today's session; yesterday's
+    # closing candles must not be mistaken for today's intraday order flow.
+    try:
+        df = df.loc[df.index.date == current.date()]
+    except Exception:
+        pass
+    if len(df) < 8:
         return None
 
     for col in required:
@@ -272,6 +281,14 @@ def run_order_block_intraday(client, universe: list[dict], now: datetime | None 
         setups.sort(key=lambda x: (x["score"], x["relative_volume"], x["activity_score"]), reverse=True)
         winner = setups[0]
         equity_entry = float(winner["live_ltp"])
+        if ((winner["direction"] == "LONG" and equity_entry <= float(winner["stop_loss"]))
+                or (winner["direction"] == "SHORT" and equity_entry >= float(winner["stop_loss"]))):
+            result.update(
+                status="NO_TRADE",
+                reason="The live price has already crossed the Order Block stop-loss level; refusing a late entry.",
+                scanned_count=len(shortlist), qualified_setups=len(setups),
+            )
+            return result
         equity_risk = abs(equity_entry - float(winner["stop_loss"]))
         if winner["direction"] == "LONG":
             equity_t1, equity_t2 = round(equity_entry + 1.5 * equity_risk, 2), round(equity_entry + 2.5 * equity_risk, 2)
