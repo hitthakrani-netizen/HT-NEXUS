@@ -67,16 +67,23 @@ def _nearest_nifty_future_id() -> str:
 
 def _attach_futures_volume(client, index_candles: pd.DataFrame, end: datetime, start: datetime) -> pd.DataFrame:
     """Use current NIFTY futures volume as a transparent proxy if spot-index volume is absent."""
-    if "volume" in index_candles and pd.to_numeric(index_candles["volume"], errors="coerce").fillna(0).gt(0).any():
-        return index_candles
+    result = index_candles.copy()
+    if "volume" not in result:
+        result["volume"] = 0.0
+    result["volume"] = pd.to_numeric(result["volume"], errors="coerce").fillna(0)
+    # Keep valid index volume; fill only missing/zero timestamps from the live
+    # nearest-futures volume proxy so one empty opening candle cannot break the scan.
+    missing_volume = ~result["volume"].gt(0)
+    if not missing_volume.any():
+        return result
     future_id = _nearest_nifty_future_id()
     futures = client.intraday(future_id, "NSE_FNO", "FUTIDX", "5", start, end)
     if futures.empty or "volume" not in futures:
         raise ValueError("Neither NIFTY index nor current NIFTY futures returned usable volume.")
-    result = index_candles.copy()
-    result["volume"] = pd.to_numeric(futures["volume"], errors="coerce").reindex(result.index).fillna(0)
-    if not result["volume"].gt(0).any():
-        raise ValueError("NIFTY futures volume could not be aligned with the index 5-minute candles.")
+    future_volume = pd.to_numeric(futures["volume"], errors="coerce").reindex(result.index).fillna(0)
+    result.loc[missing_volume, "volume"] = future_volume.loc[missing_volume]
+    if not result["volume"].gt(0).any() or result.loc[missing_volume, "volume"].le(0).any():
+        raise ValueError("NIFTY futures volume could not be aligned with all missing index 5-minute candles.")
     return result
 
 
@@ -131,6 +138,12 @@ def _indicators(frame: pd.DataFrame) -> pd.DataFrame:
 
 
 def evaluate_morning_setup(frame: pd.DataFrame, now: datetime | None = None) -> dict:
+    """Evaluate the opening structure, not one isolated candle.
+
+    Uses the 09:15, 09:20 and 09:25 completed candles plus the preceding
+    20-candle context. A setup needs agreement across trend, price action,
+    structure and volume; otherwise a per-factor NO_TRADE diagnostic is returned.
+    """
     now = now or datetime.now(IST)
     now = now.astimezone(IST) if now.tzinfo else now.replace(tzinfo=IST)
     if not (clock_time(9, 34, 50) <= now.time() <= clock_time(9, 50)):
@@ -140,68 +153,139 @@ def evaluate_morning_setup(frame: pd.DataFrame, now: datetime | None = None) -> 
     day_rows = df[df.index.date == today]
     if day_rows.empty:
         raise ValueError("Dhan returned no current-session NIFTY 5-minute candles.")
-    # Dhan timestamps identify the candle opening time: 09:25 is the 09:25-09:30 candle.
-    candle = day_rows[day_rows.index.time <= clock_time(9, 25)].tail(1)
-    if candle.empty or candle.index[0].time() != clock_time(9, 25):
-        raise ValueError("The completed 09:25-09:30 NIFTY candle is missing; refusing a stale signal.")
-    row = candle.iloc[0]
+    # Dhan timestamps identify candle opening time. Require all three completed
+    # opening candles so no partial/current candle can influence the decision.
+    opening = day_rows[
+        (day_rows.index.time >= clock_time(9, 15))
+        & (day_rows.index.time <= clock_time(9, 25))
+    ].tail(3)
+    expected = [clock_time(9, 15), clock_time(9, 20), clock_time(9, 25)]
+    if len(opening) != 3 or [x.time() for x in opening.index] != expected:
+        raise ValueError("One or more completed opening candles (09:15, 09:20, 09:25) are missing.")
+    row = opening.iloc[-1]
     if pd.isna(row[["ema21", "vwap", "vwma20", "supertrend", "atr10"]]).any():
         raise ValueError("Indicator warm-up is incomplete.")
-    prior = df.loc[df.index < candle.index[0]].tail(20)
+    prior = df.loc[df.index < opening.index[0]].tail(20)
     if len(prior) < 20:
         raise ValueError("Not enough prior 5-minute candles for relative-volume confirmation.")
     baseline = float(prior["volume"].median())
-    current_volume = float(row["volume"])
-    # NIFTY spot index volume may be absent from the broker feed. Never invent a volume value.
-    if baseline <= 0 or current_volume <= 0:
-        raise ValueError("NIFTY index volume is unavailable; volume confirmation cannot be verified.")
-    relative_volume = current_volume / baseline
-    body = abs(float(row["close"]) - float(row["open"]))
-    body_ok = body >= 0.25 * float(row["atr10"])
-    bullish = (
-        row["close"] > row["ema21"] and row["close"] > row["vwap"]
-        and row["close"] > row["vwma20"] and row["close"] > row["supertrend"]
-        and bool(row["st_bull"]) and row["close"] > row["open"]
-        and relative_volume >= 1.20 and body_ok
-    )
-    bearish = (
-        row["close"] < row["ema21"] and row["close"] < row["vwap"]
-        and row["close"] < row["vwma20"] and row["close"] < row["supertrend"]
-        and not bool(row["st_bull"]) and row["close"] < row["open"]
-        and relative_volume >= 1.20 and body_ok
-    )
-    if bullish == bearish:
-        return {"status": "NO_TRADE", "reason": "The 09:25-09:30 candle did not pass all trend, VWAP, VWMA, Supertrend and relative-volume checks."}
+    if baseline <= 0 or (pd.to_numeric(opening["volume"], errors="coerce").fillna(0) <= 0).any():
+        raise ValueError("NIFTY index/futures volume is unavailable for the three opening candles.")
+
+    avg_opening_volume = float(opening["volume"].mean())
+    relative_volume = avg_opening_volume / baseline
+    close = float(row["close"])
+    open_price = float(row["open"])
+    high = float(row["high"])
+    low = float(row["low"])
+    candle_range = max(high - low, 1e-9)
+    body = abs(close - open_price)
+    atr = float(row["atr10"])
+    close_location = (close - low) / candle_range
+
+    prior_range = df.loc[df.index < opening.index[0]].tail(6)
+    resistance = float(prior_range["high"].max())
+    support = float(prior_range["low"].min())
+    breakout_up = close > resistance
+    breakout_down = close < support
+
+    closes = opening["close"].astype(float).tolist()
+    highs = opening["high"].astype(float).tolist()
+    lows = opening["low"].astype(float).tolist()
+    bullish_sequence = sum(closes[i] > closes[i - 1] for i in range(1, 3)) >= 1 and closes[-1] > closes[0]
+    bearish_sequence = sum(closes[i] < closes[i - 1] for i in range(1, 3)) >= 1 and closes[-1] < closes[0]
+    higher_structure = highs[-1] >= highs[0] and lows[-1] >= lows[0] and closes[-1] > closes[0]
+    lower_structure = highs[-1] <= highs[0] and lows[-1] <= lows[0] and closes[-1] < closes[0]
+
+    volume_ok = relative_volume >= 1.05
+    bull_price_action = breakout_up or (bullish_sequence and close_location >= 0.60)
+    bear_price_action = breakout_down or (bearish_sequence and close_location <= 0.40)
+    bull_candle = close > open_price and body >= 0.15 * atr and close_location >= 0.60
+    bear_candle = close < open_price and body >= 0.15 * atr and close_location <= 0.40
+
+    bull_checks = {
+        "EMA21 trend": close > float(row["ema21"]),
+        "VWAP position": close > float(row["vwap"]),
+        "VWMA20 trend": close > float(row["vwma20"]),
+        "Supertrend": bool(row["st_bull"]) and close > float(row["supertrend"]),
+        "Opening structure": bool(higher_structure),
+        "Volume expansion (3 candles >= 1.05x)": bool(volume_ok),
+        "Price action + candle quality": bool(bull_price_action and bull_candle),
+    }
+    bear_checks = {
+        "EMA21 trend": close < float(row["ema21"]),
+        "VWAP position": close < float(row["vwap"]),
+        "VWMA20 trend": close < float(row["vwma20"]),
+        "Supertrend": (not bool(row["st_bull"])) and close < float(row["supertrend"]),
+        "Opening structure": bool(lower_structure),
+        "Volume expansion (3 candles >= 1.05x)": bool(volume_ok),
+        "Price action + candle quality": bool(bear_price_action and bear_candle),
+    }
+    bull_score = sum(bull_checks.values())
+    bear_score = sum(bear_checks.values())
+    # Avoid one-indicator signals: volume and price action must agree, with
+    # at least five of seven independent confirmations in the same direction.
+    bull_valid = bull_score >= 5 and volume_ok and bull_price_action and bull_candle
+    bear_valid = bear_score >= 5 and volume_ok and bear_price_action and bear_candle
+
+    diagnostics = {
+        "CALL": {name: ("PASS" if passed else "FAIL") for name, passed in bull_checks.items()},
+        "PUT": {name: ("PASS" if passed else "FAIL") for name, passed in bear_checks.items()},
+        "score": {"CALL": f"{bull_score}/7", "PUT": f"{bear_score}/7"},
+        "relative_volume": round(relative_volume, 2),
+        "close_location_pct": round(close_location * 100, 1),
+        "opening_candles": [x.strftime("%H:%M") for x in opening.index],
+    }
+    if bull_valid == bear_valid:
+        return {
+            "status": "NO_TRADE",
+            "reason": (
+                f"Multi-candle check: CALL {bull_score}/7, PUT {bear_score}/7. "
+                f"3-candle relative volume {relative_volume:.2f}x; "
+                f"close location {close_location*100:.0f}%. "
+                "Need >=5/7 confirmations including volume, price action and candle quality."
+            ),
+            "diagnostics": diagnostics,
+        }
+
+    bullish = bull_valid
     bias = "CALL" if bullish else "PUT"
-    prior_range = df.loc[df.index < candle.index[0]].tail(6)
-    resistance = float(prior_range["high"].max()) if not prior_range.empty else float("nan")
-    support = float(prior_range["low"].min()) if not prior_range.empty else float("nan")
-    pattern = ("RESISTANCE BREAKOUT" if bullish and float(row["close"]) > resistance else
-               "SUPPORT BREAKDOWN" if bearish and float(row["close"]) < support else
-               "BULLISH TREND CONTINUATION" if bullish else "BEARISH TREND CONTINUATION")
+    selected_checks = bull_checks if bullish else bear_checks
+    pattern = (
+        "RESISTANCE BREAKOUT" if bullish and breakout_up else
+        "SUPPORT BREAKDOWN" if not bullish and breakout_down else
+        "HIGHER-HIGH / HIGHER-LOW CONTINUATION" if bullish else
+        "LOWER-HIGH / LOWER-LOW CONTINUATION"
+    )
     chart_frame = df.loc[df.index.date == today].tail(30)
     chart_data = []
     for stamp, candle_row in chart_frame.iterrows():
-        chart_data.append({"time": stamp.strftime("%H:%M"), "Close": float(candle_row["close"]),
+        chart_data.append({
+            "time": stamp.strftime("%H:%M"),
+            "Close": float(candle_row["close"]),
             "EMA 21": float(candle_row["ema21"]) if pd.notna(candle_row["ema21"]) else None,
             "VWAP": float(candle_row["vwap"]) if pd.notna(candle_row["vwap"]) else None,
             "VWMA 20": float(candle_row["vwma20"]) if pd.notna(candle_row["vwma20"]) else None,
-            "Supertrend": float(candle_row["supertrend"]) if pd.notna(candle_row["supertrend"]) else None})
+            "Supertrend": float(candle_row["supertrend"]) if pd.notna(candle_row["supertrend"]) else None,
+        })
     return {
         "status": "SETUP", "bias": bias, "pattern": pattern,
-        "spot": float(row["close"]), "candle_time": candle.index[0].isoformat(),
+        "spot": close, "candle_time": opening.index[-1].isoformat(),
         "ema21": float(row["ema21"]), "vwap": float(row["vwap"]),
         "vwma20": float(row["vwma20"]), "supertrend": float(row["supertrend"]),
-        "volume": int(current_volume), "relative_volume": round(relative_volume, 2),
-        "atr10": float(row["atr10"]), "resistance": resistance, "support": support,
+        "volume": int(avg_opening_volume), "relative_volume": round(relative_volume, 2),
+        "atr10": atr, "resistance": resistance, "support": support,
         "chart_data": chart_data,
-        "evidence": {"EMA21": float(row["close"]) > float(row["ema21"]) if bullish else float(row["close"]) < float(row["ema21"]),
-            "VWAP": float(row["close"]) > float(row["vwap"]) if bullish else float(row["close"]) < float(row["vwap"]),
-            "VWMA20": float(row["close"]) > float(row["vwma20"]) if bullish else float(row["close"]) < float(row["vwma20"]),
-            "Supertrend": bool(row["st_bull"]) == bullish, "Relative volume >= 1.20x": relative_volume >= 1.20,
-            "Strong candle body": body_ok, "Prior 6-candle breakout": (float(row["close"]) > resistance if bullish else float(row["close"]) < support)},
+        "evidence": {
+            **{name: bool(passed) for name, passed in selected_checks.items()},
+            "Opening 3-candle structure": bool(higher_structure if bullish else lower_structure),
+            "Price action": bool(bull_price_action if bullish else bear_price_action),
+            "Candle quality": bool(bull_candle if bullish else bear_candle),
+            "Relative volume >= 1.05x": volume_ok,
+            "3-candle volume ratio": round(relative_volume, 2),
+        },
+        "diagnostics": diagnostics,
     }
-
 
 
 def run_nifty_morning_backtest(client, lookback_days: int = 30) -> dict:
