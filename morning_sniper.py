@@ -349,6 +349,9 @@ def run_morning_sniper(client_override=None) -> dict:
         if not (clock_time(9, 15) <= now.time() <= clock_time(9, 45)):
             result.update(status="OUTSIDE_WINDOW", reason="Expected scan window is 09:15-09:45 IST.")
             return result
+        if now.time() < clock_time(9, 34, 50):
+            result.update(status="WAITING_FOR_CANDLE", reason="Waiting for the 09:25-09:30 NIFTY candle to close and become available. Run after 09:34:50 IST.")
+            return result
         client = client_override if client_override is not None else _client()
         end = now.replace(tzinfo=None)
         start = end - timedelta(days=7)
@@ -399,7 +402,8 @@ def run_morning_sniper(client_override=None) -> dict:
             "resistance": setup.get("resistance"), "support": setup.get("support"),
         })
     except Exception as exc:
-        result.update(status="DATA_ERROR", reason=f"{type(exc).__name__}: morning scanner could not validate market data.")
+        detail = str(exc)[:220] if isinstance(exc, ValueError) else "Check Dhan connection and the NIFTY candle/volume feed."
+        result.update(status="DATA_ERROR", reason=f"{type(exc).__name__}: {detail}")
     return result
 
 
