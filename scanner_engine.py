@@ -71,7 +71,7 @@ def run_scan(
     if strategy not in {"BTST", "SWING"}:
         raise ValueError("Only BTST and SWING strategies are supported.")
     if not universe:
-        raise ValueError("NSE Stock F&O universe is empty.")
+        raise ValueError("NSE/BSE Stock F&O universe is empty.")
     if max_workers < 1:
         raise ValueError("max_workers must be at least 1.")
 
@@ -168,7 +168,7 @@ def run_scan(
                     "Stock": candidate.get("symbol", "UNKNOWN"),
                     "Intraday candles": 0,
                     "Daily candles": 0,
-                    "Status": "Rejected: live NSE_EQ quote — " + str(quote_reason),
+                    "Status": "Rejected: live equity quote — " + str(quote_reason),
                 })
                 continue
             # Retain the source snapshot only inside the engine so the final
@@ -281,7 +281,7 @@ def run_scan(
         if not final_quote_ok:
             signals = []
             option_result = None
-            option_error = "Underlying NSE_EQ quote failed final freshness validation: " + str(final_quote_reason)
+            option_error = "Underlying equity quote failed final freshness validation: " + str(final_quote_reason)
             diagnostics.append({
                 "Stock": strongest.get("symbol", "UNKNOWN"),
                 "Intraday candles": 0,
