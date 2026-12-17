@@ -15,7 +15,7 @@ import sys
 from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
-from fno_universe import load_nse_stock_fno_universe
+from fno_universe import load_stock_fno_universe
 from market_data import DhanDataClient, generate_access_token
 from scan_runner import run_stock_scan
 from telegram_notifier import TelegramNotificationError, send_telegram_message
@@ -51,7 +51,7 @@ def _public_summary(output) -> dict:
         "status": "NO_TRADE",
         "scan_coverage": result.coverage,
         "duration_seconds": result.duration_seconds,
-        "nse_eq_quotes": output.quote_count,
+        "equity_quotes": output.quote_count,
         "diagnostic_count": len(result.diagnostics),
     }
     # Preserve only safe identifiers and exception classes for failed stocks.
@@ -91,6 +91,7 @@ def _public_summary(output) -> dict:
         if isinstance(signal, dict):
             summary.update({
                 "provisional_stock": signal.get("symbol"),
+                "provisional_exchange": signal.get("exchange", "NSE"),
                 "provisional_direction": signal.get("side"),
                 "provisional_rank_score": signal.get("rank_score"),
                 "provisional_setup_score": signal.get("score"),
@@ -124,6 +125,7 @@ def _public_summary(output) -> dict:
         summary.update({
             "status": "SIGNAL",
             "stock": signal["symbol"],
+            "exchange": signal.get("exchange", "NSE"),
             "direction": signal["side"],
             "stock_entry": signal["entry"],
             "stock_stop_loss": signal["stop_loss"],
@@ -158,7 +160,7 @@ def run_btst_worker() -> dict:
             "message": "BTST worker must start between 3:16 PM and 3:29 PM IST.",
         }
 
-    universe = load_nse_stock_fno_universe()
+    universe = load_stock_fno_universe()
     client = _dhan_client()
     output = run_stock_scan(
         client=client,
