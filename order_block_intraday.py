@@ -110,7 +110,7 @@ def evaluate_order_block(candles: pd.DataFrame, now: datetime | None = None) -> 
     for col in required:
         df[col] = pd.to_numeric(df[col], errors="coerce")
     df = df.dropna(subset=list(required))
-    if len(df) < 28:
+    if len(df) < 8:
         return None
 
     last = df.iloc[-1]
