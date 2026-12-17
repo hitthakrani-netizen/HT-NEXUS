@@ -58,11 +58,10 @@ def extract_dhan_eq_quotes(
     now=None,
     max_age_seconds: int = DEFAULT_MAX_QUOTE_AGE_SECONDS,
 ) -> tuple[dict[str, dict], dict[str, str]]:
-    """Return fresh, usable NSE_EQ quotes keyed by symbol and per-symbol rejects.
+    """Return fresh NSE_EQ/BSE_EQ quotes keyed by exchange-specific scan key.
 
-    The caller should request the entire F&O cash-equity universe in one
-    Dhan /marketfeed/quote call. Missing/stale/no-volume instruments are
-    excluded rather than being assigned fabricated prices.
+    Each exchange segment is queried separately. Missing, stale or zero-volume
+    instruments are excluded rather than being assigned fabricated prices.
     """
     if not isinstance(payload, dict) or payload.get("status") == "failure":
         raise ValueError("Dhan NSE_EQ marketfeed returned an invalid/failure response.")
@@ -126,7 +125,7 @@ def extract_dhan_eq_quotes(
 
 
 def extract_dhan_nse_eq_quotes(payload, universe, now=None, max_age_seconds=DEFAULT_MAX_QUOTE_AGE_SECONDS):
-    """Backward-compatible NSE-only extractor."""
+    """Backward-compatible extractor; supports both NSE_EQ and BSE_EQ payloads."""
     return extract_dhan_eq_quotes(payload, universe, now=now, max_age_seconds=max_age_seconds)
 
 
@@ -137,9 +136,9 @@ def apply_live_quote_to_signal(
     max_age_seconds: int = DEFAULT_MAX_QUOTE_AGE_SECONDS,
     max_candle_deviation_atr: float = MAX_CANDLE_DEVIATION_ATR,
 ) -> tuple[bool, str]:
-    """Revalidate a candle signal against a fresh NSE_EQ LTP and refresh levels."""
+    """Revalidate a candle signal against its fresh exchange-specific LTP."""
     if not isinstance(signal, dict) or not isinstance(quote, dict):
-        return False, "Signal or live NSE_EQ quote is missing."
+        return False, "Signal or live equity quote is missing."
     try:
         current = _now_ist(now)
         trade_time = _parse_trade_time(quote.get("last_trade_time"))
@@ -156,7 +155,7 @@ def apply_live_quote_to_signal(
         if not all(isfinite(x) and x > 0 for x in (live_price, candle_price, atr)):
             return False, "Live price, candle close, or ATR is invalid."
         if volume <= 0:
-            return False, "Live NSE_EQ quote has no traded volume."
+            return False, "Live equity quote has no traded volume."
         deviation_atr = abs(live_price - candle_price) / atr
         if deviation_atr > max_candle_deviation_atr:
             return False, (
