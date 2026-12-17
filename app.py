@@ -12,6 +12,7 @@ from fno_universe import load_stock_fno_universe, UniverseError
 from signal_ranking import select_strongest_signal
 from scan_runner import run_stock_scan
 from morning_sniper import run_morning_sniper, run_nifty_morning_backtest
+from nifty_btst_rocket import run_nifty_btst_rocket
 from big_player_radar import parse_market_depth, depth_levels
 
 IST=ZoneInfo("Asia/Kolkata")
@@ -306,7 +307,7 @@ c3.metric("IST",datetime.now(IST).strftime("%d %b %Y, %H:%M:%S"))
 
 st.markdown("### ⚡ QUICK RUN — MANUAL SCANNER")
 st.caption("Automatic GitHub schedule ઉપરાંત અહીંથી તમે market window દરમિયાન જાતે scanner ચલાવી શકો છો. Manual run પણ એ જ Dhan live data અને signal rules વાપરે છે.")
-run_col1, run_col2 = st.columns(2)
+run_col1, run_col2, run_col3 = st.columns(3)
 with run_col1:
     st.markdown("**NIFTY Morning Sniper**")
     if st.button("▶ RUN NIFTY SNIPER", key="manual_nifty_run", type="primary"):
@@ -349,6 +350,47 @@ with run_col2:
         st.caption("પહેલાં ઉપર Strategy માં BTST પસંદ કરો.")
     elif not universe:
         st.caption("NSE F&O stock universe load થયા પછી button active થશે.")
+
+with run_col3:
+    st.markdown("**NIFTY BTST ROCKET**")
+    st.caption("NIFTY 50 Index Options only • 3:15 PM–3:30 PM IST • next-session expiry")
+    if st.button("🚀 RUN NIFTY BTST ROCKET", key="manual_nifty_btst_rocket", type="primary", use_container_width=True):
+        try:
+            with st.spinner("Checking NIFTY closing candles, futures-volume proxy and live option-chain depth..."):
+                rocket_result = run_nifty_btst_rocket(client_override=_dhan_client())
+            st.session_state["manual_nifty_btst_rocket_result"] = rocket_result
+        except Exception as rocket_exc:
+            st.session_state["manual_nifty_btst_rocket_result"] = {
+                "status": "DATA_ERROR",
+                "reason": f"{type(rocket_exc).__name__}: NIFTY BTST ROCKET run failed."
+            }
+    rr = st.session_state.get("manual_nifty_btst_rocket_result")
+    if rr:
+        rocket_status = rr.get("status", "UNKNOWN")
+        if rocket_status == "SIGNAL":
+            st.success(
+                f"NIFTY {rr.get('direction')} {rr.get('strike')} • Expiry {rr.get('expiry')} • "
+                f"Option LTP ₹{rr.get('option_ltp')} • Entry ₹{rr.get('entry')} • "
+                f"SL ₹{rr.get('stop_loss')} • T1 ₹{rr.get('target_1')} • T2 ₹{rr.get('target_2')}"
+            )
+            st.caption(
+                f"Spot ₹{rr.get('spot')} • Relative volume {rr.get('relative_volume')}x • "
+                f"Spread {rr.get('spread_pct')}% • OI {rr.get('oi'):,} • "
+                f"Volume {rr.get('option_volume'):,} • Quote age {rr.get('quote_age_seconds')}s"
+            )
+            if rr.get("chart_data"):
+                st.line_chart(pd.DataFrame(rr["chart_data"]).set_index("time"), height=210, use_container_width=True)
+            if rr.get("evidence"):
+                st.write("  •  ".join(("✓ " if passed else "○ ") + name for name, passed in rr["evidence"].items()))
+            st.caption("Read-only signal. BTST option contract is selected to remain valid beyond the overnight holding window; no order is placed.")
+        elif rocket_status == "NO_TRADE":
+            st.warning("NIFTY BTST ROCKET — NO TRADE • " + str(rr.get("reason", "No valid setup.")))
+        elif rocket_status == "OUTSIDE_WINDOW":
+            st.info("NIFTY BTST ROCKET • " + str(rr.get("reason", "")))
+        else:
+            st.error(f"NIFTY BTST ROCKET {rocket_status} • " + str(rr.get("reason", "Data issue.")))
+        with st.expander("NIFTY BTST ROCKET diagnostics"):
+            st.json(rr)
 
 if strategy=="BTST" and not (datetime.strptime("15:16","%H:%M").time()<=datetime.now(IST).time().replace(tzinfo=None)<=datetime.strptime("15:29","%H:%M").time()):
     st.info("BTST ONE-CLICK window: 3:16 PM–3:29 PM IST. Press after the 3:15 one-minute candle closes; the scanner checks the 3:00–3:14 shortlist plus the completed 3:15+ confirmation, then fetches the matching CALL/PUT automatically.")
