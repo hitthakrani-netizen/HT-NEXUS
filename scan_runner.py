@@ -1,5 +1,7 @@
 """UI-independent end-to-end coordinator for HT NEXUS stock + option scans.
 
+Exchange coverage is verified independently before cross-exchange ranking.
+
 A Streamlit page, CLI worker or scheduled job can call run_stock_scan with a
 configured read-only Dhan client. No Streamlit imports or session state here.
 """
