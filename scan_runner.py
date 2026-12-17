@@ -109,7 +109,7 @@ def run_stock_scan(
             f"{key}: {value}" for key, value in list(live_quote_errors.items())[:4]
         )
         raise ValueError(
-            "No fresh NSE_EQ live quotes were available; scan withheld. " + examples
+            "No fresh NSE_EQ/BSE_EQ live quotes were available; scan withheld. " + examples
         )
 
     nse = nse_client_factory()
