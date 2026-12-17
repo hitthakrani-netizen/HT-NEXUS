@@ -49,7 +49,7 @@ class FakeDhan:
         return {
             "status": "success",
             "data": {
-                "NSE_FNO": {
+                segment: {
                     str(security_id): {
                         "last_price": 101.5,
                         "last_trade_time": trade_time,
@@ -286,3 +286,19 @@ def test_stock_option_chain_checks_beyond_top_five_for_a_fresh_contract(monkeypa
     assert result["best"] is not None
     assert result["best"]["Security ID"] == 98770
     assert result["best"]["Quote Age (s)"] <= 180
+
+
+def test_bse_stock_option_chain_routes_underlying_and_contract_quotes(monkeypatch):
+    monkeypatch.setattr("stock_options.time.sleep", lambda _: None)
+    client = FakeDhan({"data": {"last_price": 500, "oc": {
+        "500": {"ce": _leg(), "pe": _leg(-0.55)}
+    }}})
+    result = scan_stock_option_chain(
+        client, "BBB", 200, "LONG", underlying_segment="BSE_EQ",
+        option_segment="BSE_FNO"
+    )
+    assert client.expiry_calls[0] == (200, "BSE_EQ")
+    assert client.chain_calls[0][2] == "BSE_EQ"
+    assert client.quote_calls[0][1] == "BSE_FNO"
+    assert result["best"]["Type"] == "CALL"
+    assert result["best"]["Quote Source"] == "Dhan BSE_FNO /marketfeed/quote"

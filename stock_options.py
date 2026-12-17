@@ -46,7 +46,8 @@ def _top_of_book(quote, side):
 
 
 def _refresh_candidates_from_marketfeed(client, candidates, now=None,
-                                        max_age_seconds=MAX_OPTION_QUOTE_AGE_SECONDS):
+                                        max_age_seconds=MAX_OPTION_QUOTE_AGE_SECONDS,
+                                        option_segment="NSE_FNO"):
     """Revalidate option-chain candidates with a timestamped NSE_FNO quote.
 
     The option-chain endpoint supplies strikes/Greeks and indicative prices,
@@ -66,13 +67,13 @@ def _refresh_candidates_from_marketfeed(client, candidates, now=None,
     if not security_ids:
         return []
 
-    payload = client.quote(security_ids, "NSE_FNO")
+    payload = client.quote(security_ids, option_segment)
     if not isinstance(payload, dict) or payload.get("status") == "failure":
-        raise ValueError("Dhan NSE_FNO option quote returned an invalid/failure response.")
+        raise ValueError(f"Dhan {option_segment} option quote returned an invalid/failure response.")
     data = payload.get("data")
-    segment = data.get("NSE_FNO") if isinstance(data, dict) else None
+    segment = data.get(option_segment) if isinstance(data, dict) else None
     if not isinstance(segment, dict):
-        raise ValueError("Dhan NSE_FNO option quote is missing data.NSE_FNO.")
+        raise ValueError(f"Dhan {option_segment} option quote is missing data.{option_segment}.")
 
     current = now or datetime.now(IST)
     if current.tzinfo is None:
@@ -128,7 +129,7 @@ def _refresh_candidates_from_marketfeed(client, candidates, now=None,
                 "Depth Imbalance": round((bid_qty - ask_qty) / (bid_qty + ask_qty), 3),
                 "Quote Time": trade_time.isoformat(),
                 "Quote Age (s)": round(max(0.0, age), 1),
-                "Quote Source": "Dhan NSE_FNO /marketfeed/quote",
+                "Quote Source": f"Dhan {option_segment} /marketfeed/quote",
                 "Score": round(
                     30 + min(volume / 100000, 20) + min(oi / 1000000, 20)
                     + max(0, 20 - abs(abs(float(row.get("Delta", 0))) - 0.55) * 100)
@@ -141,12 +142,21 @@ def _refresh_candidates_from_marketfeed(client, candidates, now=None,
     return validated
 
 
-def scan_stock_option_chain(client, symbol, security_id, bias=None, strategy="BTST"):
+def scan_stock_option_chain(client, symbol, security_id, bias=None, strategy="BTST",
+                            underlying_segment="NSE_EQ", option_segment=None):
     """Return a liquid contract whose expiry survives the intended holding window."""
     strategy = str(strategy).upper()
     if strategy not in {"BTST", "SWING"}:
         raise ValueError("Only BTST and SWING option validation is supported.")
-    expiries = client.option_expiries(security_id, "NSE_EQ")
+    underlying_segment = str(underlying_segment or "NSE_EQ").upper()
+    option_segment = str(option_segment or (
+        "BSE_FNO" if underlying_segment == "BSE_EQ" else "NSE_FNO"
+    )).upper()
+    if underlying_segment not in {"NSE_EQ", "BSE_EQ"}:
+        raise ValueError(f"Unsupported stock underlying segment: {underlying_segment}")
+    if option_segment not in {"NSE_FNO", "BSE_FNO"}:
+        raise ValueError(f"Unsupported stock option segment: {option_segment}")
+    expiries = client.option_expiries(security_id, underlying_segment)
     today = datetime.now(IST).date()
     # Never select an option expiring today or on the next calendar day for an overnight BTST position.
     # A Swing setup can remain open for up to three trading sessions, so keep
@@ -169,7 +179,7 @@ def scan_stock_option_chain(client, symbol, security_id, bias=None, strategy="BT
     # Dhan Option Chain endpoint is limited to one request per 3 seconds.
     # Expiry-list lookup is performed immediately before this; leave a safe gap.
     time.sleep(3.05)
-    chain = client.option_chain(security_id, expiry, "NSE_EQ")
+    chain = client.option_chain(security_id, expiry, underlying_segment)
     data = chain.get("data", {}) if isinstance(chain, dict) else {}
     spot = float(data.get("last_price", 0) or 0)
     oc = data.get("oc", {})
@@ -238,7 +248,7 @@ def scan_stock_option_chain(client, symbol, security_id, bias=None, strategy="BT
     # strike is actively trading. Validate every chain-level candidate in one
     # NSE_FNO quote request, then rank only contracts with a fresh LTT, positive
     # volume/OI and a live two-sided book.
-    validated_rows = _refresh_candidates_from_marketfeed(client, rows)
+    validated_rows = _refresh_candidates_from_marketfeed(client, rows, option_segment=option_segment)
     calls = sorted((r for r in validated_rows if r["Type"] == "CALL"),
                    key=lambda r: (-r["Score"], r["Distance"]))[:5]
     puts = sorted((r for r in validated_rows if r["Type"] == "PUT"),

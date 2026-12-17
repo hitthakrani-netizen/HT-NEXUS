@@ -45,7 +45,8 @@ def build_market_pulse(live_quotes: dict, universe: list[dict]) -> dict:
         if not isinstance(item, dict):
             continue
         symbol = str(item.get("symbol", "")).strip().upper()
-        quote = live_quotes.get(symbol)
+        scan_key = str(item.get("scan_key") or symbol)
+        quote = live_quotes.get(scan_key)
         if not symbol or not isinstance(quote, dict):
             continue
         ltp = _number(quote.get("last_price"))
@@ -57,6 +58,7 @@ def build_market_pulse(live_quotes: dict, universe: list[dict]) -> dict:
         turnover = ltp * volume
         rows.append({
             "Stock": symbol,
+            "Exchange": item.get("exchange", "NSE"),
             "LTP": round(ltp, 2),
             "Change %": round(change, 2),
             "Volume": volume,
@@ -69,7 +71,7 @@ def build_market_pulse(live_quotes: dict, universe: list[dict]) -> dict:
     if not rows:
         return {
             "status": "UNAVAILABLE",
-            "reason": "No valid Dhan NSE_EQ quotes were available for the F&O universe.",
+            "reason": "No valid Dhan NSE_EQ/BSE_EQ quotes were available for the F&O universe.",
             "stocks_covered": 0,
             "expected_stocks": len(universe or []),
         }

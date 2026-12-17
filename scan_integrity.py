@@ -24,7 +24,7 @@ def _is_data_failure(status: str) -> bool:
     Missing quote records, malformed quote data and worker/API failures remain
     scan-integrity failures because the stock could not be assessed reliably.
     """
-    if status.startswith("Rejected: no fresh NSE_EQ live quote"):
+    if status.startswith("Rejected: no fresh ") and " live quote" in status:
         return "INACTIVE:" not in status
     return status.startswith(DATA_FAILURE_PREFIXES)
 
@@ -44,7 +44,7 @@ def assess_scan_coverage(diagnostics: list[dict], expected_count: int) -> dict:
     ]
     inactive_quotes = [
         row for row in rows
-        if str(row.get("Status", "")).startswith("Rejected: no fresh NSE_EQ live quote")
+        if str(row.get("Status", "")).startswith("Rejected: no fresh ") and " live quote" in str(row.get("Status", ""))
         and "INACTIVE:" in str(row.get("Status", ""))
     ]
     insufficient_history = [

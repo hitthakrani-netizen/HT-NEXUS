@@ -48,5 +48,20 @@ class MarketPulseTests(unittest.TestCase):
         self.assertEqual(result["ask_qty_5l"], 0)
 
 
+    def test_market_pulse_accepts_exchange_scoped_scan_keys(self):
+        universe = [
+            {"symbol": "AAA", "exchange": "NSE", "scan_key": "NSE:AAA"},
+            {"symbol": "AAA", "exchange": "BSE", "scan_key": "BSE:AAA"},
+        ]
+        quotes = {
+            "NSE:AAA": {"last_price": 100, "net_change_pct": 1, "volume": 1000},
+            "BSE:AAA": {"last_price": 101, "net_change_pct": 2, "volume": 2000},
+        }
+        result = build_market_pulse(quotes, universe)
+        self.assertEqual(result["status"], "AVAILABLE")
+        self.assertEqual(result["stocks_covered"], 2)
+        self.assertEqual({row["Exchange"] for row in result["top_gainers"]}, {"NSE", "BSE"})
+
+
 if __name__ == "__main__":
     unittest.main()

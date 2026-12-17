@@ -1,4 +1,4 @@
-"""Fresh NSE_EQ quote validation using Dhan's real-time marketfeed snapshot.
+"""Fresh equity quote validation using Dhan's real-time marketfeed snapshot.
 
 Dhan documents /marketfeed/quote as real-time at request time. This module
 validates each NSE cash-equity quote's last-trade timestamp and day volume,
@@ -52,34 +52,38 @@ def _parse_trade_time(value) -> datetime:
     return parsed
 
 
-def extract_dhan_nse_eq_quotes(
+def extract_dhan_eq_quotes(
     payload: dict,
     universe: list[dict],
     now=None,
     max_age_seconds: int = DEFAULT_MAX_QUOTE_AGE_SECONDS,
 ) -> tuple[dict[str, dict], dict[str, str]]:
-    """Return fresh, usable NSE_EQ quotes keyed by symbol and per-symbol rejects.
+    """Return fresh NSE_EQ/BSE_EQ quotes keyed by exchange-specific scan key.
 
-    The caller should request the entire F&O cash-equity universe in one
-    Dhan /marketfeed/quote call. Missing/stale/no-volume instruments are
-    excluded rather than being assigned fabricated prices.
+    Each exchange segment is queried separately. Missing, stale or zero-volume
+    instruments are excluded rather than being assigned fabricated prices.
     """
     if not isinstance(payload, dict) or payload.get("status") == "failure":
         raise ValueError("Dhan NSE_EQ marketfeed returned an invalid/failure response.")
     data = payload.get("data")
-    segment = data.get("NSE_EQ") if isinstance(data, dict) else None
-    if not isinstance(segment, dict):
-        raise ValueError("Dhan NSE_EQ marketfeed response is missing data.NSE_EQ.")
+    if not isinstance(data, dict):
+        raise ValueError("Dhan marketfeed response is missing its data object.")
 
     current = _now_ist(now)
     quotes: dict[str, dict] = {}
     errors: dict[str, str] = {}
     for item in universe or []:
         symbol = str(item.get("symbol", "UNKNOWN")).upper()
+        exchange_segment = str(item.get("exchange_segment", "NSE_EQ")).upper()
+        scan_key = str(item.get("scan_key") or symbol)
+        segment = data.get(exchange_segment)
+        if not isinstance(segment, dict):
+            errors[scan_key] = f"DATA GAP: Dhan response is missing data.{exchange_segment}."
+            continue
         security_id = str(item.get("security_id", "")).strip()
         raw = segment.get(security_id)
         if not isinstance(raw, dict):
-            errors[symbol] = "DATA GAP: no NSE_EQ quote returned for this security ID."
+            errors[scan_key] = f"DATA GAP: no {exchange_segment} quote returned for this security ID."
             continue
         try:
             ltp = float(raw.get("last_price", 0) or 0)
@@ -89,20 +93,21 @@ def extract_dhan_nse_eq_quotes(
             trade_time = _parse_trade_time(raw.get("last_trade_time"))
             age = (current - trade_time).total_seconds()
             if not isfinite(ltp) or ltp <= 0:
-                raise ValueError("NSE_EQ quote LTP is missing or non-positive.")
+                raise ValueError(f"{exchange_segment} quote LTP is missing or non-positive.")
             if not isfinite(previous_close) or previous_close <= 0:
-                raise ValueError("NSE_EQ quote previous close is missing or non-positive.")
+                raise ValueError(f"{exchange_segment} quote previous close is missing or non-positive.")
             if volume <= 0:
                 raise ValueError("INACTIVE: quote has zero day volume.")
             if age < -5:
-                raise ValueError(f"NSE_EQ quote timestamp is in the future ({age:.1f}s).")
+                raise ValueError(f"{exchange_segment} quote timestamp is in the future ({age:.1f}s).")
             if age > max_age_seconds:
                 raise ValueError(
                     f"INACTIVE: last trade is stale ({age:.0f}s; maximum {max_age_seconds}s)."
                 )
             net_change = float(raw.get("net_change", ltp - previous_close) or 0)
-            quotes[symbol] = {
+            quotes[scan_key] = {
                 "security_id": security_id,
+                "exchange_segment": exchange_segment,
                 "last_price": ltp,
                 "previous_close": previous_close,
                 "net_change": net_change,
@@ -115,8 +120,13 @@ def extract_dhan_nse_eq_quotes(
             }
         except (TypeError, ValueError, OverflowError) as exc:
             reason = str(exc)
-            errors[symbol] = reason if reason.startswith("INACTIVE:") else f"DATA ERROR: {reason}"
+            errors[scan_key] = reason if reason.startswith("INACTIVE:") else f"DATA ERROR: {reason}"
     return quotes, errors
+
+
+def extract_dhan_nse_eq_quotes(payload, universe, now=None, max_age_seconds=DEFAULT_MAX_QUOTE_AGE_SECONDS):
+    """Backward-compatible extractor; supports both NSE_EQ and BSE_EQ payloads."""
+    return extract_dhan_eq_quotes(payload, universe, now=now, max_age_seconds=max_age_seconds)
 
 
 def apply_live_quote_to_signal(
@@ -126,15 +136,15 @@ def apply_live_quote_to_signal(
     max_age_seconds: int = DEFAULT_MAX_QUOTE_AGE_SECONDS,
     max_candle_deviation_atr: float = MAX_CANDLE_DEVIATION_ATR,
 ) -> tuple[bool, str]:
-    """Revalidate a candle signal against a fresh NSE_EQ LTP and refresh levels."""
+    """Revalidate a candle signal against its fresh exchange-specific LTP."""
     if not isinstance(signal, dict) or not isinstance(quote, dict):
-        return False, "Signal or live NSE_EQ quote is missing."
+        return False, "Signal or live equity quote is missing."
     try:
         current = _now_ist(now)
         trade_time = _parse_trade_time(quote.get("last_trade_time"))
         age = (current - trade_time).total_seconds()
         if age < -5 or age > max_age_seconds:
-            return False, f"Live NSE_EQ quote became stale ({age:.0f}s; max {max_age_seconds}s)."
+            return False, f"Live equity quote became stale ({age:.0f}s; max {max_age_seconds}s)."
         side = str(signal.get("side", "")).upper()
         if side not in {"LONG", "SHORT"}:
             return False, "Signal direction is invalid."
@@ -145,7 +155,7 @@ def apply_live_quote_to_signal(
         if not all(isfinite(x) and x > 0 for x in (live_price, candle_price, atr)):
             return False, "Live price, candle close, or ATR is invalid."
         if volume <= 0:
-            return False, "Live NSE_EQ quote has no traded volume."
+            return False, "Live equity quote has no traded volume."
         deviation_atr = abs(live_price - candle_price) / atr
         if deviation_atr > max_candle_deviation_atr:
             return False, (
@@ -179,7 +189,7 @@ def apply_live_quote_to_signal(
         }
         signal["reasons"] = (
             str(signal.get("reasons", ""))
-            + f"; Fresh Dhan NSE_EQ quote PASS: LTP {live_price:.2f}, "
+            + f"; Fresh Dhan equity quote PASS: LTP {live_price:.2f}, "
               f"age {max(0.0, age):.0f}s, day volume {volume:,}"
         ).strip("; ")
         return True, "Fresh NSE_EQ LTP confirmed; entry and risk levels refreshed."

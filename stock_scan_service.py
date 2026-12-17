@@ -52,19 +52,22 @@ def scan_one_stock(
     intra = pd.DataFrame()
     daily = pd.DataFrame()
     symbol = str(item.get("symbol", "UNKNOWN"))
-    quote = live_quotes.get(symbol)
+    scan_key = str(item.get("scan_key") or symbol)
+    exchange_segment = str(item.get("exchange_segment", "NSE_EQ")).upper()
+    quote = live_quotes.get(scan_key)
     if quote is None:
         return {
             "Stock": symbol, "Intraday candles": 0, "Daily candles": 0,
-            "Status": "Rejected: no fresh NSE_EQ live quote — "
-                      + live_quote_errors.get(symbol, "quote missing or stale")
+            "Exchange": item.get("exchange", "NSE"),
+            "Status": f"Rejected: no fresh {exchange_segment} live quote — "
+                      + live_quote_errors.get(scan_key, "quote missing or stale")
         }, None
 
     try:
         worker_client = client_factory(client.client_id, client.access_token)
         request_end = _now_ist(now_provider).replace(tzinfo=None)
         intra = worker_client.intraday(
-            item["security_id"], "NSE_EQ", "EQUITY", interval,
+            item["security_id"], exchange_segment, "EQUITY", interval,
             request_end - timedelta(days=lookback_days), request_end
         )
 
@@ -74,10 +77,12 @@ def scan_one_stock(
         completed_cutoff = pd.Timestamp(_now_ist(now_provider)) - bar_delta
         intra = intra.loc[intra.index <= completed_cutoff]
         daily = daily_candles_loader(
-            worker_client, client.client_id, item["security_id"], daily_start.isoformat()
+            worker_client, client.client_id, item["security_id"], daily_start.isoformat(),
+            exchange_segment
         )
         diagnostic = {
-            "Stock": symbol, "Intraday candles": len(intra), "Daily candles": len(daily),
+            "Stock": symbol, "Exchange": item.get("exchange", "NSE"),
+            "Intraday candles": len(intra), "Daily candles": len(daily),
             "Status": "Data OK" if len(intra) >= 220 and len(daily) >= 205
             else f"Insufficient history: need 220 intraday / 205 daily; got {len(intra)} / {len(daily)}"
         }
@@ -167,6 +172,9 @@ def scan_one_stock(
 
         if signal:
             signal["sector"] = item.get("sector", "UNKNOWN")
+            signal["exchange"] = item.get("exchange", "NSE")
+            signal["exchange_segment"] = exchange_segment
+            signal["scan_key"] = scan_key
             # Engine validates the timestamp and refreshes levels after every
             # underlying has finished scanning, so the quote is still fresh.
             signal["_live_quote"] = quote
@@ -179,6 +187,7 @@ def scan_one_stock(
     except Exception as exc:
         return {
             "Stock": symbol,
+            "Exchange": item.get("exchange", "NSE"),
             "Intraday candles": len(intra),
             "Daily candles": len(daily),
             "Status": f"SCAN ERROR: {type(exc).__name__}: {str(exc)[:450]}"

@@ -78,3 +78,28 @@ def test_rejects_live_price_that_has_run_too_far_from_signal_candle():
     passed, reason = apply_live_quote_to_signal(signal, quotes["RELIANCE"], now=now)
     assert passed is False
     assert "ATR" in reason
+
+
+def test_extracts_fresh_bse_eq_quote_using_exchange_specific_scan_key():
+    now = datetime(2026, 11, 25, 10, 17, 30, tzinfo=IST)
+    payload = {
+        "status": "success",
+        "data": {
+            "BSE_EQ": {
+                "500": {
+                    "last_price": 50.2, "volume": 50000,
+                    "last_trade_time": "25/11/2026 10:17:00",
+                    "net_change": 0.2, "ohlc": {"close": 50.0},
+                }
+            }
+        },
+    }
+    quotes, errors = extract_dhan_nse_eq_quotes(
+        payload,
+        [{"symbol": "BBB", "security_id": "500", "exchange_segment": "BSE_EQ",
+          "exchange": "BSE", "scan_key": "BSE:BBB"}],
+        now=now,
+    )
+    assert errors == {}
+    assert quotes["BSE:BBB"]["exchange_segment"] == "BSE_EQ"
+    assert quotes["BSE:BBB"]["last_price"] == 50.2

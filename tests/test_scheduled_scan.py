@@ -15,7 +15,7 @@ def test_worker_refuses_to_run_outside_btst_window(monkeypatch):
 
     monkeypatch.setattr(scheduled_scan, "datetime", FixedDateTime)
     monkeypatch.setattr(
-        scheduled_scan, "load_nse_stock_fno_universe",
+        scheduled_scan, "load_stock_fno_universe",
         lambda: (_ for _ in ()).throw(AssertionError("Universe must not load outside window.")),
     )
 
