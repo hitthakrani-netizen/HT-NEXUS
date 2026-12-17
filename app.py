@@ -4,7 +4,7 @@ import streamlit as st
 import pandas as pd
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
-from market_data import DhanDataClient, generate_access_token, parse_universe
+from market_data import DhanDataClient, DhanAPIError, generate_access_token, parse_universe
 from backtest import run_backtest
 from fno_universe import load_stock_fno_universe, UniverseError
 from signal_ranking import select_strongest_signal
@@ -195,8 +195,8 @@ with st.sidebar:
     st.caption("Dhan instrument master માંથી NSE/BSE OPTSTK underlyings exchange-wise load થશે. દરેક exchangeના quotes અને option-chain અલગથી validate થશે.")
 
 
-def _dhan_client():
-    """Prefer cached/automatic auth, but fall back to a configured 24-hour token."""
+def _dhan_client(force_refresh: bool = False):
+    """Return the shared Dhan client; optionally discard a rejected cached token and re-authenticate."""
     cid = str(client_id).strip()
     if not cid:
         raise ValueError("Set DHAN_CLIENT_ID in Streamlit Secrets.")
@@ -205,7 +205,7 @@ def _dhan_client():
     fallback_token = _secret_or_env("DHAN_ACCESS_TOKEN") or str(token or "").strip()
 
     if pin and totp_secret:
-        cached = st.session_state.get("dhan_auto_auth", {})
+        cached = {} if force_refresh else st.session_state.get("dhan_auto_auth", {})
         expiry_text = cached.get("expiryTime", "")
         valid_until = None
         if expiry_text:
@@ -222,7 +222,7 @@ def _dhan_client():
             st.session_state["dhan_auto_auth"] = {"client_id": cid, "accessToken": fresh["accessToken"], "expiryTime": fresh.get("expiryTime", "")}
             return DhanDataClient(cid, fresh["accessToken"])
         except Exception as auth_error:
-            if fallback_token:
+            if fallback_token and not force_refresh:
                 st.session_state["dhan_auth_fallback_reason"] = str(auth_error)
                 return DhanDataClient(cid, fallback_token)
             raise ValueError(
@@ -562,7 +562,17 @@ def _render_big_player_radar():
             radar_universe = [x for x in universe if x.get("exchange", "NSE") == "NSE"]
             ids = [str(x["security_id"]) for x in radar_universe if x.get("security_id")]
             with st.spinner("Fetching Dhan live market depth for NSE Stock F&O..."):
-                raw = radar_client.quote(ids, "NSE_EQ")
+                try:
+                    raw = radar_client.quote(ids, "NSE_EQ")
+                except DhanAPIError as quote_error:
+                    # A cached token can be revoked/invalidated before its stated expiry.
+                    # On HTTP 401, discard it and perform exactly one fresh TOTP login.
+                    if "HTTP 401" not in str(quote_error) or not (_secret_or_env("DHAN_PIN") and _secret_or_env("DHAN_TOTP_SECRET")):
+                        raise
+                    st.session_state.pop("dhan_auto_auth", None)
+                    st.session_state.pop("dhan_auth_fallback_reason", None)
+                    radar_client = _dhan_client(force_refresh=True)
+                    raw = radar_client.quote(ids, "NSE_EQ")
             radar_frame = parse_market_depth(raw, radar_universe)
             if radar_frame.empty:
                 st.warning("Dhan returned no usable NSE_EQ depth rows. Check the Dhan Data API entitlement and market status.")
