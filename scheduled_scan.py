@@ -5,7 +5,7 @@ Required environment variables:
   Either DHAN_ACCESS_TOKEN, or DHAN_PIN + DHAN_TOTP_SECRET
 
 This worker prints a compact JSON result and never places orders or logs secrets.
-Run it from a persistent scheduler at 3:16 PM IST on NSE trading days.
+Run it from a persistent scheduler at 3:16 PM IST on NSE/BSE trading days.
 """
 from __future__ import annotations
 
