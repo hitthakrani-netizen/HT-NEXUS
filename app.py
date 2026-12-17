@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 from market_data import DhanDataClient, generate_access_token, parse_universe
 from backtest import run_backtest
-from fno_universe import load_nse_stock_fno_universe, UniverseError
+from fno_universe import load_stock_fno_universe, UniverseError
 from signal_ranking import select_strongest_signal
 from scan_runner import run_stock_scan
 from morning_sniper import run_morning_sniper, run_nifty_morning_backtest
@@ -191,8 +191,8 @@ with st.sidebar:
     daily_lookback=st.slider("Daily history (calendar days)",250,1500,500,step=50)
     capital=st.number_input("Backtest capital (₹)",min_value=10000,value=100000,step=10000)
     risk=st.slider("Risk per trade (%)",0.25,1.0,0.5,step=0.25)/100
-    st.markdown("**NSE Stock F&O Universe**")
-    st.caption("Dhanના current instrument master માંથી બધા NSE OPTSTK underlyings આપમેળે load થશે. Manual 10-stock limit નથી.")
+    st.markdown("**NSE + BSE Stock F&O Universe**")
+    st.caption("Dhan instrument master માંથી NSE/BSE OPTSTK underlyings exchange-wise load થશે. દરેક exchangeના quotes અને option-chain અલગથી validate થશે.")
 
 
 def _dhan_client():
@@ -238,15 +238,15 @@ def _dhan_client():
 
 @st.cache_data(ttl=21600, show_spinner=False)
 def _cached_fno_universe():
-    return load_nse_stock_fno_universe()
+    return load_stock_fno_universe()
 
 @st.cache_data(ttl=43200, show_spinner=False)
-def _cached_daily_candles(_client, client_id: str, security_id: str, from_date: str):
-    """Cache completed daily history per Dhan account/stock; current day is excluded by Dhan toDate."""
-    return _client.daily(security_id, "NSE_EQ", "EQUITY", datetime.strptime(from_date, "%Y-%m-%d").date())
+def _cached_daily_candles(_client, client_id: str, security_id: str, from_date: str, exchange_segment: str = "NSE_EQ"):
+    """Cache completed daily history per Dhan account, exchange and stock."""
+    return _client.daily(security_id, exchange_segment, "EQUITY", datetime.strptime(from_date, "%Y-%m-%d").date())
 
 try:
-    with st.spinner("Dhan masterમાંથી બધા NSE Stock F&O શેર load થઈ રહ્યા છે..."):
+    with st.spinner("Dhan masterમાંથી NSE + BSE Stock F&O શેર load થઈ રહ્યા છે..."):
         universe = _cached_fno_universe()
     universe_error = None
 except Exception as universe_exc:
@@ -256,7 +256,7 @@ except Exception as universe_exc:
 
 c1,c2,c3=st.columns(3)
 c1.metric("Strategy",strategy)
-c2.metric("NSE Stock F&O",len(universe))
+c2.metric("NSE + BSE F&O",len(universe))
 c3.metric("IST",datetime.now(IST).strftime("%d %b %Y, %H:%M:%S"))
 
 
@@ -293,7 +293,7 @@ with run_col1:
         with st.expander("NIFTY run details"): st.json(nr)
 with run_col2:
     st.markdown("**BTST Stock Scanner**")
-    st.caption("3:16 PM–3:29 PM IST • Full NSE F&O stock + automatic CALL/PUT option validation")
+    st.caption("3:16 PM–3:29 PM IST • Full NSE + BSE stock-options scan; strongest exchange-validated CALL/PUT only")
     btst_run_clicked = st.button(
         "▶ RUN BTST STOCK SCANNER",
         key="manual_btst_run",
@@ -332,7 +332,7 @@ if btst_run_clicked:
     try:
         client=_dhan_client()
         signals=[]; diagnostics=[]; progress=st.progress(0)
-        with st.spinner("Fetching real-time NSE_EQ quotes, NSE public corroboration and Dhan candles..."):
+        with st.spinner("Fetching NSE + BSE live quotes, candles and exchange-matched option chains..."):
             output = run_stock_scan(
                 client=client,
                 universe=universe,
@@ -418,7 +418,7 @@ elif pulse.get("status") == "UNAVAILABLE":
 
 if "stock_signals" in st.session_state and st.session_state.get("stock_signals_strategy") == strategy:
     signals=st.session_state["stock_signals"]
-    st.subheader("Strongest NSE Stock BTST / SWING Signal")
+    st.subheader("Strongest NSE / BSE Stock BTST / SWING Signal")
     if signals:
         phase = st.session_state.get("btst_phase_status", "NORMAL")
         if strategy == "BTST" and phase == "CONFIRMED":
@@ -442,7 +442,7 @@ if "stock_signals" in st.session_state and st.session_state.get("stock_signals_s
         live_quote = best.get("live_quote", {})
         if live_quote:
             st.success(
-                f"Dhan real-time NSE_EQ quote PASS • LTP ₹{live_quote['last_price']:.2f} • "
+                f"Dhan real-time {best.get('exchange_segment', 'NSE_EQ')} quote PASS • LTP ₹{live_quote['last_price']:.2f} • "
                 f"last trade {live_quote['last_trade_time']} • age {live_quote['quote_age_seconds']:.0f}s • "
                 f"day volume {live_quote['volume']:,} • candle deviation {live_quote['candle_deviation_atr']:.2f} ATR"
             )
@@ -461,13 +461,13 @@ if "stock_signals" in st.session_state and st.session_state.get("stock_signals_s
             st.info(f"Stock setup passed technical checks: {best['symbol']} | Entry ₹{best['entry']:.2f} | SL ₹{best['stop_loss']:.2f} | Target ₹{best['target']:.2f}. Final trade still requires a liquid option contract.")
         else:
             st.warning(f"Best WATCHLIST candidate only: {best['symbol']} | Score {best['score']}/100 — not a confirmed trade.")
-        st.caption(f"Scanned {len(universe)} NSE Stock F&O underlyings; {len(signals)} passed stock confirmations.")
+        st.caption(f"Scanned {len(universe)} NSE + BSE exchange listings; {len(signals)} passed stock confirmations.")
         option_result = st.session_state.get("stock_option_result")
         if option_result and option_result.get("best"):
             contract = option_result["best"]
             st.success(f"FINAL OPTION-CHECKED CANDIDATE: {best['symbol']} {contract['Type']} {contract['Strike']} • Expiry {contract['Expiry']} • LTP ₹{contract['LTP']:.2f} • Indicative buy ₹{contract['BUY (Ask)']:.2f} • Spread {contract['Spread %']:.2f}% • OI {contract['OI']:,} • Volume {contract['Volume']:,}")
             st.caption(f"Premium SL ₹{contract['SL']:.2f} • T1 ₹{contract['Target 1']:.2f} • T2 ₹{contract['Target 2']:.2f} • Delta {contract['Delta']:.3f} • Read-only; no order is placed.")
-            st.caption(f"Option quote verified: {contract.get('Quote Time', 'N/A')} • age {contract.get('Quote Age (s)', 999):.0f}s • source {contract.get('Quote Source', 'Dhan NSE_FNO snapshot')}")
+            st.caption(f"Option quote verified: {contract.get('Quote Time', 'N/A')} • age {contract.get('Quote Age (s)', 999):.0f}s • source {contract.get('Quote Source', 'Dhan F&O snapshot')}")
         elif st.session_state.get("stock_option_error"):
             st.error("NO TRADE — stock setup passed, but Dhan option validation failed. " + st.session_state["stock_option_error"])
         else:
@@ -542,10 +542,11 @@ def _render_big_player_radar():
     if should_fetch or "radar_snapshot" not in st.session_state:
         try:
             radar_client = _dhan_client()
-            ids = [str(x["security_id"]) for x in universe if x.get("security_id")]
+            radar_universe = [x for x in universe if x.get("exchange", "NSE") == "NSE"]
+            ids = [str(x["security_id"]) for x in radar_universe if x.get("security_id")]
             with st.spinner("Fetching Dhan live market depth for NSE Stock F&O..."):
                 raw = radar_client.quote(ids, "NSE_EQ")
-            radar_frame = parse_market_depth(raw, universe)
+            radar_frame = parse_market_depth(raw, radar_universe)
             if radar_frame.empty:
                 st.warning("Dhan returned no usable NSE_EQ depth rows. Check the Dhan Data API entitlement and market status.")
             else:
@@ -627,19 +628,20 @@ with st.expander("📊 NIFTY SNIPER BACKTEST"):
 
 with st.expander("📈 BTST STOCK SCANNER BACKTEST"):
     st.caption("Full NSE Stock F&O universeમાંથી પસંદ કરેલા stockનું BTST-only 1-minute OHLC backtest. Historical option-chain premium replay ઉપલબ્ધ નથી.")
-    bt_symbols = [x["symbol"] for x in universe]
+    bt_symbols = [f"{x['symbol']} ({x.get('exchange', 'NSE')})" for x in universe]
     if bt_symbols:
         bt_symbol = st.selectbox("BTST backtest stock", bt_symbols, key="btst_backtest_symbol")
         bt_days = st.selectbox("BTST history (calendar days)", [30, 60, 90], index=2, key="btst_backtest_days")
         bt_daily_days = st.selectbox("Daily trend history (calendar days)", [250, 365, 500, 750], index=2, key="btst_daily_history")
         if st.button("▶ RUN BTST STOCK BACKTEST", key="run_btst_backtest"):
             try:
-                item = next(x for x in universe if x["symbol"] == bt_symbol)
+                item = next(x for x in universe if f"{x['symbol']} ({x.get('exchange', 'NSE')})" == bt_symbol)
                 client = _dhan_client()
                 end = datetime.now(IST).replace(tzinfo=None)
                 with st.spinner(f"Downloading {bt_symbol} 1-minute + daily candles and replaying BTST setups..."):
-                    intra = client.intraday(item["security_id"], "NSE_EQ", "EQUITY", "1", end-timedelta(days=bt_days), end)
-                    daily = client.daily(item["security_id"], "NSE_EQ", "EQUITY", datetime.now(IST).date()-timedelta(days=bt_daily_days))
+                    exchange_segment = item.get("exchange_segment", "NSE_EQ")
+                    intra = client.intraday(item["security_id"], exchange_segment, "EQUITY", "1", end-timedelta(days=bt_days), end)
+                    daily = client.daily(item["security_id"], exchange_segment, "EQUITY", datetime.now(IST).date()-timedelta(days=bt_daily_days))
                 a, b = st.columns(2)
                 a.metric("1-minute candles", len(intra))
                 b.metric("Daily candles", len(daily))
@@ -656,7 +658,7 @@ with st.expander("📈 BTST STOCK SCANNER BACKTEST"):
             except Exception as e:
                 st.error(f"BTST backtest error: {type(e).__name__}: {e}")
     else:
-        st.warning("NSE Stock F&O universe unavailable; BTST backtest cannot load a verified stock.")
+        st.warning("NSE/BSE Stock F&O universe unavailable; BTST backtest cannot load a verified stock.")
 
 with st.expander("Paper Trading Journal"):
     with st.form("paper_form"):
