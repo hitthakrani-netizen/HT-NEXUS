@@ -373,12 +373,18 @@ if "scan_duration_sec" in st.session_state:
 
 exchange_coverage = st.session_state.get("exchange_coverage", {})
 if exchange_coverage:
-    bse_status = exchange_coverage.get("BSE_EQ", {}).get("status")
-    if bse_status == "FALLBACK":
-        st.warning("BSE live feed unavailable for this run. Scanner safely continued with NSE only; this result is not a cross-exchange comparison.")
-    elif bse_status == "PASS":
+    fallbacks = [segment for segment, detail in exchange_coverage.items()
+                 if detail.get("status") == "FALLBACK"]
+    if fallbacks:
+        healthy = [segment for segment, detail in exchange_coverage.items()
+                   if detail.get("status") == "PASS"]
+        st.warning(
+            f"{', '.join(fallbacks)} live feed unavailable. Scanner safely continued with "
+            f"{', '.join(healthy)} only; this result is not a cross-exchange comparison."
+        )
+    elif exchange_coverage.get("NSE_EQ", {}).get("status") == "PASS" and exchange_coverage.get("BSE_EQ", {}).get("status") == "PASS":
         st.success("NSE + BSE live equity feeds available. BTST winner is ranked across both exchanges.")
-    elif bse_status == "NO_OPTSTK":
+    elif exchange_coverage.get("BSE_EQ", {}).get("status") == "NO_OPTSTK":
         st.info("Dhan instrument master currently has no BSE stock-option underlyings; NSE stock-options scan remains active.")
 
 # Tredye-inspired market pulse: context only, never a NIFTY/index gate.
