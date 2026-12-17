@@ -114,6 +114,13 @@ def run_stock_scan(
             "underlyings": len(by_segment.get(segment, [])),
             "reason": reason[:240],
         }
+    for segment in ("NSE_EQ", "BSE_EQ"):
+        if segment not in by_segment:
+            exchange_coverage[segment] = {
+                "status": "NO_OPTSTK",
+                "underlyings": 0,
+                "quotes_returned": 0,
+            }
     if not active_universe:
         details = "; ".join(f"{key}: {value}" for key, value in quote_request_errors.items())
         raise ValueError("No NSE_EQ/BSE_EQ quote segment was available. " + details)
