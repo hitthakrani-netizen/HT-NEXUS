@@ -75,8 +75,8 @@ def generate_access_token(client_id: str, pin: str, totp_secret: str, timeout: i
     """Generate a fresh Dhan token, avoiding TOTP time-window rollover races.
 
     Dhan validates a 6-digit TOTP against its current 30-second time window.
-    If the first request is rejected specifically as Invalid TOTP, wait for
-    the next window and retry once with a newly generated code.
+    Wait until the TOTP code has a safe validity window, then make exactly
+    one request. Dhan limits token generation to one request every 2 minutes.
     """
     import re
 
@@ -119,21 +119,15 @@ def generate_access_token(client_id: str, pin: str, totp_secret: str, timeout: i
     result = request_token(totp.now())
     if isinstance(result, tuple):
         _, status_code, detail = result
-        if "totp" not in detail.lower() or "invalid" not in detail.lower():
-            raise DhanAPIError(f"Dhan automatic token generation failed (HTTP {status_code}): {detail}")
-
-        # A request crossing the 30-second boundary can be rejected even when
-        # generated correctly. Retry once in the next complete TOTP window.
-        remaining = 30 - (time.time() % 30)
-        time.sleep(remaining + 0.5)
-        result = request_token(totp.now())
-        if isinstance(result, tuple):
-            _, status_code, detail = result
-            raise DhanAPIError(
-                f"Dhan rejected the generated TOTP twice (HTTP {status_code}): {detail}. "
-                "This usually means the saved DHAN_TOTP_SECRET is not the currently enabled Dhan setup key, "
-                "or the Dhan PIN is incorrect. The app cannot correct a mismatched secret automatically."
-            )
+        # Dhan rate-limits generateAccessToken to one request per 2 minutes.
+        # Never retry an invalid TOTP automatically after 30 seconds: that second
+        # request itself can trigger the provider's cooldown error. The preflight
+        # wait above already avoids sending a code near its 30-second rollover.
+        raise DhanAPIError(
+            f"Dhan automatic token generation failed (HTTP {status_code}): {detail}. "
+            "No automatic second login request was sent. Verify the active TOTP setup key and PIN, "
+            "then retry after Dhan's 2-minute token-generation cooldown."
+        )
     return result
 
 

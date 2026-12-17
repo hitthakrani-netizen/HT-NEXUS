@@ -1,6 +1,7 @@
 """HT NEXUS — stock-only BTST/SWING scanner. Read-only Dhan data."""
 import os
 import time
+import threading
 import streamlit as st
 import pandas as pd
 from datetime import datetime, timedelta
@@ -196,8 +197,14 @@ with st.sidebar:
     st.caption("Dhan instrument master માંથી NSE/BSE OPTSTK underlyings exchange-wise load થશે. દરેક exchangeના quotes અને option-chain અલગથી validate થશે.")
 
 
+@st.cache_resource(show_spinner=False)
+def _shared_dhan_auth_state():
+    """One process-wide Dhan auth cache shared across Streamlit browser sessions."""
+    return {"lock": threading.RLock(), "cached": {}, "last_attempt": 0.0}
+
+
 def _dhan_client(force_refresh: bool = False):
-    """Reuse the cached Dhan token and respect Dhan's 2-minute token-generation limit."""
+    """Share one Dhan token across sessions and obey the provider's 2-minute login limit."""
     cid = str(client_id).strip()
     if not cid:
         raise ValueError("Set DHAN_CLIENT_ID in Streamlit Secrets.")
@@ -206,64 +213,70 @@ def _dhan_client(force_refresh: bool = False):
     fallback_token = _secret_or_env("DHAN_ACCESS_TOKEN") or str(token or "").strip()
 
     if pin and totp_secret:
-        cached = st.session_state.get("dhan_auto_auth", {})
-        expiry_text = cached.get("expiryTime", "")
-        valid_until = None
-        if expiry_text:
-            try:
-                valid_until = datetime.fromisoformat(str(expiry_text).replace("Z", "+00:00"))
-                if valid_until.tzinfo is None:
-                    valid_until = valid_until.replace(tzinfo=IST)
-            except (TypeError, ValueError):
-                valid_until = None
+        state = _shared_dhan_auth_state()
+        with state["lock"]:
+            cached = state.get("cached", {})
+            expiry_text = cached.get("expiryTime", "")
+            valid_until = None
+            if expiry_text:
+                try:
+                    valid_until = datetime.fromisoformat(str(expiry_text).replace("Z", "+00:00"))
+                    if valid_until.tzinfo is None:
+                        valid_until = valid_until.replace(tzinfo=IST)
+                except (TypeError, ValueError):
+                    valid_until = None
 
-        same_client_token = cached.get("client_id") == cid and bool(cached.get("accessToken"))
-        token_is_valid = bool(valid_until and valid_until > datetime.now(IST) + timedelta(minutes=5))
-        # A normal rerun must always reuse a valid token. On a 401 refresh request,
-        # do not discard a token generated less than 2 minutes ago: Dhan rejects
-        # another generateAccessToken call during that cooldown.
-        if same_client_token and token_is_valid and not force_refresh:
-            return DhanDataClient(cid, cached["accessToken"])
+            same_client_token = cached.get("client_id") == cid and bool(cached.get("accessToken"))
+            token_is_valid = bool(valid_until and valid_until > datetime.now(IST) + timedelta(minutes=5))
+            if same_client_token and token_is_valid and not force_refresh:
+                return DhanDataClient(cid, cached["accessToken"])
 
-        last_attempt = float(st.session_state.get("dhan_token_generation_attempt_at", 0) or 0)
-        seconds_since_attempt = time.time() - last_attempt
-        if force_refresh and seconds_since_attempt < 120:
-            if fallback_token:
-                st.session_state["dhan_auth_fallback_reason"] = (
-                    "Dhan token refresh is rate-limited to one request every 2 minutes; using configured fallback token."
+            seconds_since_attempt = time.time() - float(state.get("last_attempt", 0) or 0)
+            if seconds_since_attempt < 120:
+                wait_seconds = max(1, int(120 - seconds_since_attempt))
+                if force_refresh:
+                    # This token has just been rejected with HTTP 401. Do not
+                    # retry the same rejected fallback/cached token as if it were
+                    # a recovery; wait for the permitted fresh-login window.
+                    raise ValueError(
+                        f"Dhan rejected the current token and its 2-minute refresh cooldown has "
+                        f"{wait_seconds}s remaining. The app will not reuse the rejected token "
+                        "or send another TOTP request early."
+                    )
+                if fallback_token:
+                    state["fallback_reason"] = (
+                        "Dhan token generation is in its 2-minute cooldown; "
+                        "using the configured access-token fallback for this initial connection."
+                    )
+                    return DhanDataClient(cid, fallback_token)
+                raise ValueError(
+                    f"Dhan token login is in its 2-minute cooldown ({wait_seconds}s remaining). "
+                    "The app will not send another TOTP request during this period."
                 )
-                return DhanDataClient(cid, fallback_token)
-            if same_client_token:
-                return DhanDataClient(cid, cached["accessToken"])
-            wait_seconds = max(1, int(120 - seconds_since_attempt))
-            raise ValueError(
-                f"Dhan token was requested recently. Wait {wait_seconds} seconds before another automatic TOTP login, "
-                "or configure a current DHAN_ACCESS_TOKEN fallback in Streamlit Secrets."
-            )
 
-        # Record before the network call so failed attempts are also rate-limited.
-        st.session_state["dhan_token_generation_attempt_at"] = time.time()
-        try:
-            fresh = generate_access_token(cid, pin, totp_secret)
-            st.session_state["dhan_auto_auth"] = {
-                "client_id": cid,
-                "accessToken": fresh["accessToken"],
-                "expiryTime": fresh.get("expiryTime", ""),
-            }
-            return DhanDataClient(cid, fresh["accessToken"])
-        except Exception as auth_error:
-            if fallback_token:
-                st.session_state["dhan_auth_fallback_reason"] = str(auth_error)
-                return DhanDataClient(cid, fallback_token)
-            if same_client_token:
-                return DhanDataClient(cid, cached["accessToken"])
-            raise ValueError(
-                f"Dhan automatic TOTP login failed: {auth_error} "
-                "Configure a current DHAN_ACCESS_TOKEN fallback, or retry after Dhan's 2-minute cooldown."
-            ) from auth_error
+            # A process-wide lock prevents simultaneous browser sessions from
+            # issuing duplicate generateAccessToken requests.
+            state["last_attempt"] = time.time()
+            try:
+                fresh = generate_access_token(cid, pin, totp_secret)
+                state["cached"] = {
+                    "client_id": cid,
+                    "accessToken": fresh["accessToken"],
+                    "expiryTime": fresh.get("expiryTime", ""),
+                }
+                state.pop("fallback_reason", None)
+                return DhanDataClient(cid, fresh["accessToken"])
+            except Exception as auth_error:
+                if fallback_token:
+                    state["fallback_reason"] = str(auth_error)
+                    return DhanDataClient(cid, fallback_token)
+                raise ValueError(f"Dhan automatic TOTP login failed: {auth_error}") from auth_error
 
     if not fallback_token:
-        raise ValueError("Configure DHAN_PIN and DHAN_TOTP_SECRET for automatic login, or provide a valid 24-hour DHAN_ACCESS_TOKEN.")
+        raise ValueError(
+            "Configure DHAN_PIN and DHAN_TOTP_SECRET for automatic login, "
+            "or provide a valid 24-hour DHAN_ACCESS_TOKEN."
+        )
     return DhanDataClient(cid, fallback_token)
 
 
