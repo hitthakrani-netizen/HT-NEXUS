@@ -17,7 +17,7 @@ from stock_options import scan_stock_option_chain
 IST = ZoneInfo("Asia/Kolkata")
 SCAN_START = (9, 25)
 SCAN_END = (15, 0)
-SHORTLIST_SIZE = 24
+SHORTLIST_SIZE = 48
 MIN_RELATIVE_VOLUME = 1.20
 
 
@@ -131,15 +131,26 @@ def evaluate_order_block(candles: pd.DataFrame, now: datetime | None = None) -> 
     matches = []
     # Only recent zones; a retest must occur on the latest completed candle.
     for displacement_i in range(max(6, n - 12), n - 1):
-        ob_i = displacement_i - 1
-        ob = df.iloc[ob_i]
         displacement = df.iloc[displacement_i]
         retest = last
         disp_body = abs(float(displacement["close"]) - float(displacement["open"]))
         if disp_body < baseline_body * 1.4:
             continue
 
-        before = df.iloc[max(0, displacement_i - 5):displacement_i]
+        # Find the nearest opposite-colour candle before displacement.
+        disp_bull = float(displacement["close"]) > float(displacement["open"])
+        ob_i = None
+        for candidate_i in range(displacement_i - 1, max(-1, displacement_i - 5), -1):
+            candidate = df.iloc[candidate_i]
+            candidate_bull = float(candidate["close"]) > float(candidate["open"])
+            candidate_bear = float(candidate["close"]) < float(candidate["open"])
+            if (disp_bull and candidate_bear) or (not disp_bull and candidate_bull):
+                ob_i = candidate_i
+                break
+        if ob_i is None:
+            continue
+        ob = df.iloc[ob_i]
+        before = df.iloc[max(0, ob_i - 5):ob_i]
         if len(before) < 3:
             continue
         ob_low, ob_high = float(ob["low"]), float(ob["high"])
@@ -248,6 +259,8 @@ def run_order_block_intraday(client, universe: list[dict], now: datetime | None 
         shortlist = ranked[:SHORTLIST_SIZE]
         setups = []
         errors = []
+        candle_data_count = 0
+        empty_candle_count = 0
         start = current.replace(tzinfo=None) - timedelta(days=3)
         end = current.replace(tzinfo=None)
         for item in shortlist:
@@ -255,6 +268,10 @@ def run_order_block_intraday(client, universe: list[dict], now: datetime | None 
                 candles = client.intraday(
                     item["security_id"], item["exchange_segment"], "EQUITY", "5", start, end
                 )
+                if candles is None or candles.empty:
+                    empty_candle_count += 1
+                    continue
+                candle_data_count += 1
                 setup = evaluate_order_block(candles, current)
                 if setup:
                     setup.update({
@@ -270,8 +287,16 @@ def run_order_block_intraday(client, universe: list[dict], now: datetime | None 
         if not setups:
             result.update(
                 status="NO_TRADE",
-                reason=f"No confirmed OB retest among {len(shortlist)} active F&O stocks. A fresh BOS, retest and volume confirmation are required.",
-                scanned_count=len(shortlist), data_errors=errors[:8],
+                reason=(
+                    f"No confirmed Order Block setup. Dhan returned {len(ranked)} active F&O quotes; "
+                    f"{len(shortlist)} highest-activity stocks were candle-screened "
+                    f"({candle_data_count} with candle data, {empty_candle_count} empty, "
+                    f"{len(errors)} data/API errors, 0 fully-qualified setups). "
+                    "A valid BOS, displacement, fresh OB retest, rejection and relative volume are still required."
+                ),
+                scanned_count=len(shortlist), quote_candidates=len(ranked),
+                candle_data_count=candle_data_count, empty_candle_count=empty_candle_count,
+                qualified_setups=0, data_error_count=len(errors), data_errors=errors[:8],
             )
             if errors and len(errors) == len(shortlist):
                 result["status"] = "DATA_ERROR"
@@ -286,7 +311,8 @@ def run_order_block_intraday(client, universe: list[dict], now: datetime | None 
             result.update(
                 status="NO_TRADE",
                 reason="The live price has already crossed the Order Block stop-loss level; refusing a late entry.",
-                scanned_count=len(shortlist), qualified_setups=len(setups),
+                scanned_count=len(shortlist), quote_candidates=len(ranked),
+                candle_data_count=candle_data_count, qualified_setups=len(setups),
             )
             return result
         equity_risk = abs(equity_entry - float(winner["stop_loss"]))
@@ -330,8 +356,9 @@ def run_order_block_intraday(client, universe: list[dict], now: datetime | None 
             "equity": {"entry": round(equity_entry, 2), "stop_loss": winner["stop_loss"],
                        "target_1": equity_t1, "target_2": equity_t2},
             "options": option_result, "evidence": winner["evidence"],
-            "scanned_count": len(shortlist), "qualified_setups": len(setups),
-            "data_errors": errors[:8],
+            "scanned_count": len(shortlist), "quote_candidates": len(ranked),
+            "candle_data_count": candle_data_count, "qualified_setups": len(setups),
+            "data_error_count": len(errors), "data_errors": errors[:8],
         })
     except Exception as exc:
         result.update(status="DATA_ERROR", reason=f"{type(exc).__name__}: {str(exc)[:220]}")

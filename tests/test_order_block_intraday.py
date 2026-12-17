@@ -50,3 +50,36 @@ def test_market_window_blocks_scanning_before_open():
         datetime(2026, 12, 17, 9, 10, tzinfo=IST),
     )
     assert result["status"] == "OUTSIDE_WINDOW"
+
+def test_scans_broader_activity_ranked_universe_and_reports_diagnostics():
+    class FakeDhan:
+        def __init__(self):
+            self.candle_calls = 0
+
+        def quote(self, ids, segment):
+            return {"data": {segment: {
+                str(sid): {"last_price": 100 + int(sid) / 1000,
+                           "previous_close": 100, "volume": 100000 + int(sid)}
+                for sid in ids
+            }}}
+
+        def intraday(self, *args, **kwargs):
+            self.candle_calls += 1
+            return pd.DataFrame(columns=["open", "high", "low", "close", "volume"])
+
+    client = FakeDhan()
+    universe = [
+        {"symbol": f"STOCK{i}", "security_id": str(i + 1), "exchange": "NSE",
+         "exchange_segment": "NSE_EQ", "option_segment": "NSE_FNO"}
+        for i in range(55)
+    ]
+    result = run_order_block_intraday(
+        client, universe, datetime(2026, 12, 17, 12, 0, tzinfo=IST)
+    )
+    assert result["status"] == "NO_TRADE"
+    assert result["quote_candidates"] == 55
+    assert result["scanned_count"] == 48
+    assert result["empty_candle_count"] == 48
+    assert result["qualified_setups"] == 0
+    assert client.candle_calls == 48
+
