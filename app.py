@@ -327,7 +327,7 @@ if btst_run_clicked:
                       "stock_option_error", "scan_duration_sec", "btst_phase_status",
                       "scan_integrity", "live_nse_eq_quote_fetched_at", "live_nse_eq_quote_count",
                       "nse_scan_snapshot", "nse_scan_errors", "nse_scan_fetched_at",
-                      "nse_scan_available"):
+                      "nse_scan_available", "exchange_coverage"):
         st.session_state.pop(stale_key, None)
     try:
         client=_dhan_client()
@@ -349,6 +349,7 @@ if btst_run_clicked:
             )
             result = output.result
             st.session_state["market_pulse"] = output.market_pulse
+            st.session_state["exchange_coverage"] = output.exchange_coverage
             st.session_state["live_nse_eq_quote_fetched_at"] = output.quote_fetched_at.strftime("%d-%b-%Y %H:%M:%S IST")
             st.session_state["live_nse_eq_quote_count"] = output.quote_count
             st.session_state["nse_scan_snapshot"] = output.nse_snapshot
@@ -369,6 +370,16 @@ if btst_run_clicked:
 
 if "scan_duration_sec" in st.session_state:
     st.caption(f"Last one-click scan completed in {st.session_state['scan_duration_sec']:.1f} seconds (includes automatic option-chain check when a stock qualifies).")
+
+exchange_coverage = st.session_state.get("exchange_coverage", {})
+if exchange_coverage:
+    bse_status = exchange_coverage.get("BSE_EQ", {}).get("status")
+    if bse_status == "FALLBACK":
+        st.warning("BSE live feed unavailable for this run. Scanner safely continued with NSE only; this result is not a cross-exchange comparison.")
+    elif bse_status == "PASS":
+        st.success("NSE + BSE live equity feeds available. BTST winner is ranked across both exchanges.")
+    elif bse_status == "NO_OPTSTK":
+        st.info("Dhan instrument master currently has no BSE stock-option underlyings; NSE stock-options scan remains active.")
 
 # Tredye-inspired market pulse: context only, never a NIFTY/index gate.
 pulse = st.session_state.get("market_pulse", {})
