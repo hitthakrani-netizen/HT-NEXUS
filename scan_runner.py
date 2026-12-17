@@ -44,9 +44,9 @@ def _now_ist(clock: Callable[[], datetime]) -> datetime:
     return stamp.to_pydatetime()
 
 
-def _default_daily_loader(client, client_id, security_id, from_date):
+def _default_daily_loader(client, client_id, security_id, from_date, exchange_segment="NSE_EQ"):
     return client.daily(
-        security_id, "NSE_EQ", "EQUITY",
+        security_id, exchange_segment, "EQUITY",
         datetime.strptime(from_date, "%Y-%m-%d").date()
     )
 
@@ -73,13 +73,37 @@ def run_stock_scan(
     if strategy not in {"BTST", "SWING"}:
         raise ValueError("Only BTST and SWING strategies are supported.")
     if not universe:
-        raise ValueError("NSE Stock F&O universe is empty.")
+        raise ValueError("NSE/BSE Stock F&O universe is empty.")
 
-    quote_payload = client.quote([item["security_id"] for item in universe], "NSE_EQ")
+    # Dhan marketfeed accepts one exchange segment per request. Query each
+    # available cash segment independently so a BSE data issue never blocks NSE.
+    quote_data = {}
+    quote_request_errors = {}
+    by_segment = {}
+    for item in universe:
+        segment = str(item.get("exchange_segment", "NSE_EQ")).upper()
+        by_segment.setdefault(segment, []).append(item)
+    for segment, items in by_segment.items():
+        try:
+            payload = client.quote([item["security_id"] for item in items], segment)
+            segment_data = payload.get("data", {}).get(segment, {}) if isinstance(payload, dict) else {}
+            if isinstance(segment_data, dict):
+                quote_data[segment] = segment_data
+            else:
+                quote_request_errors[segment] = "Dhan returned no exchange quote object."
+        except Exception as exc:
+            quote_request_errors[segment] = str(exc)
+
+    quote_payload = {"status": "success", "data": quote_data}
     quote_fetched_at = _now_ist(clock)
     live_quotes, live_quote_errors = extract_dhan_nse_eq_quotes(
         quote_payload, universe, now=quote_fetched_at
     )
+    for segment, reason in quote_request_errors.items():
+        for item in by_segment.get(segment, []):
+            live_quote_errors[str(item.get("scan_key") or item["symbol"])] = (
+                f"{segment} quote request failed: {reason}"
+            )
     if not live_quotes:
         examples = "; ".join(
             f"{key}: {value}" for key, value in list(live_quote_errors.items())[:4]
@@ -134,11 +158,13 @@ def run_stock_scan(
 
     def validate_selected_option(strongest):
         underlying = next(
-            (item for item in universe if item["symbol"] == strongest["symbol"]), None
+            (item for item in universe
+             if item["symbol"] == strongest["symbol"]
+             and item.get("exchange", "NSE") == strongest.get("exchange", "NSE")), None
         )
         if underlying is None:
             raise ValueError(
-                "Selected stock is missing from the current NSE Stock F&O instrument-master mapping."
+                "Selected stock is missing from the current NSE/BSE Stock F&O instrument-master mapping."
             )
         return scan_stock_option_chain(
             client,
@@ -146,6 +172,8 @@ def run_stock_scan(
             underlying.get("fno_security_id", underlying["security_id"]),
             strongest["side"],
             strategy=strategy,
+            underlying_segment=underlying.get("exchange_segment", "NSE_EQ"),
+            option_segment=underlying.get("option_segment", "NSE_FNO"),
         )
 
     result = run_scan(
