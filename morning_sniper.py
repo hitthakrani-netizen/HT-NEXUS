@@ -223,10 +223,11 @@ def evaluate_morning_setup(frame: pd.DataFrame, now: datetime | None = None) -> 
     }
     bull_score = sum(bull_checks.values())
     bear_score = sum(bear_checks.values())
-    # Avoid one-indicator signals: volume and price action must agree, with
-    # at least five of seven independent confirmations in the same direction.
-    bull_valid = bull_score >= 5 and volume_ok and bull_price_action and bull_candle
-    bear_valid = bear_score >= 5 and volume_ok and bear_price_action and bear_candle
+    # Balanced confirmation: require broad agreement (4/7) and real volume.
+    # Price-action/candle quality remain scored evidence, not extra hidden gates.
+    # This avoids suppressing otherwise valid opening moves through duplicate gates.
+    bull_valid = bull_score >= 4 and volume_ok
+    bear_valid = bear_score >= 4 and volume_ok
 
     diagnostics = {
         "CALL": {name: ("PASS" if passed else "FAIL") for name, passed in bull_checks.items()},
@@ -243,7 +244,7 @@ def evaluate_morning_setup(frame: pd.DataFrame, now: datetime | None = None) -> 
                 f"Multi-candle check: CALL {bull_score}/7, PUT {bear_score}/7. "
                 f"3-candle relative volume {relative_volume:.2f}x; "
                 f"close location {close_location*100:.0f}%. "
-                "Need >=5/7 confirmations including volume, price action and candle quality."
+                "Need >=4/7 confirmations including volume expansion."
             ),
             "diagnostics": diagnostics,
         }
@@ -445,7 +446,13 @@ def run_morning_sniper(client_override=None) -> dict:
         candles = _attach_futures_volume(client, candles, end, start)
         setup = evaluate_morning_setup(candles, now)
         if setup["status"] == "NO_TRADE":
-            result.update(status="NO_TRADE", reason=setup["reason"])
+            result.update(
+                status="NO_TRADE",
+                reason=setup["reason"],
+                diagnostics=setup.get("diagnostics", {}),
+                spot=setup.get("spot"),
+                relative_volume=setup.get("relative_volume"),
+            )
             return result
         # NIFTY spot has no conventional order book; use nearest NIFTY futures depth as a proxy.
         future_id = _nearest_nifty_future_id()
